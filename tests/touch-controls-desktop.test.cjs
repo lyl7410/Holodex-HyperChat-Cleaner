@@ -698,6 +698,37 @@ test('HUD uses separate colored readings in all modes and cache timer expires wi
   f.ctx.displayCornerHud(button,'01:02:03',f.ctx.hudSpeedReading(12340,true,15000));
   assert.equal(f.timers.size,1);f.ctx.displayCornerHud(button,'01:02:03',fresh);assert.equal(f.timers.size,0);
 });
+test('HUD appends the real live-edge gap to the time and keeps compact clock formatting',()=>{
+  const f=cornerHudContext();
+  assert.equal(f.ctx.hudLiveGapText(3.25),'差3.3s');
+  assert.equal(f.ctx.hudLiveGapText(0),'差0.0s');
+  assert.equal(f.ctx.hudLiveGapText(null),'');
+  assert.equal(f.ctx.hudLiveGapText(-1),'');
+  assert.equal(f.ctx.hudTimeWithLiveGap('01:08:05',{live:true,liveLatencySeconds:3.2}),'01:08:05 · 差3.2s');
+  assert.equal(f.ctx.hudTimeWithLiveGap('01:08:05',{live:true,liveLatencySeconds:null}),'01:08:05');
+  assert.equal(f.ctx.hudTimeWithLiveGap('01:08:05',{live:false,liveLatencySeconds:3.2}),'01:08:05');
+  assert.equal(f.ctx.hudTimeWithLiveGap('—',{live:true,liveLatencySeconds:3.2}),'—');
+  assert.equal(f.ctx.compactHudTime('00:03:34 · 差3.2s'),'03:34 · 差3.2s');
+  assert.equal(f.ctx.compactHudTime('00:03:34'),'03:34');
+  assert.equal(f.ctx.compactHudTime('00:03:34 / 00:10:00'),'03:34 / 10:00');
+  const button=f.ctx.createCornerHud();
+  f.setMode('time');
+  f.ctx.displayCornerHud(button,f.ctx.hudTimeWithLiveGap('00:03:34',{live:true,liveLatencySeconds:3.2}),'—');
+  assert.equal(button._hmtcHudParts.time.textContent,'03:34 · 差3.2s');
+});
+test('frame clock carries real live latency for the HUD gap suffix',()=>{
+  let live=true;
+  const ctx=vm.createContext({youtubeWatchLiveState:()=>({live}),
+    nativeLatencySeconds:raw=>Number.isFinite(raw?.liveLatencySeconds)?raw.liveLatencySeconds:null});
+  vm.runInContext(section('  function readFrameClock(', '  function youtubeWatchLiveState('),ctx);
+  const p={getVideoData:()=>({video_id:'abcdefghijk'}),getLiveLatency:()=>3.2,getCurrentTime:()=>4085};
+  const v={readyState:4,currentTime:4085,duration:Infinity,paused:false};
+  const clock=ctx.readFrameClock({},()=>p,()=>v,{},'abcdefghijk');
+  assert.equal(clock.live,true);assert.equal(clock.liveLatencySeconds,3.2);
+  live=false;
+  const vod=ctx.readFrameClock({},()=>p,()=>({...v,duration:7674}),{},'abcdefghijk');
+  assert.equal(vod.live,false);assert.equal(vod.liveLatencySeconds,null);
+});
 test('watch HUD forwards cache timestamp and uses the same two-pixel viewport-safe position',()=>{
   const button={style:{},classList:{toggle(){}},isConnected:true},
     layer={appendChild(b){b.parentNode=this;}};
@@ -708,6 +739,7 @@ test('watch HUD forwards cache timestamp and uses the same two-pixel viewport-sa
     hudPlaybackStarted:()=>true,readWatchClock:()=>({time:'01:02:03',state:{ready:true,playerState:1}}),bandwidth:{start(){},read:()=>({available:true,
       bandwidthKbps:12340,stale:true,sampledAt:10000})},
     hudSpeedReading:(kbps,stale,sampledAt)=>({kbps,stale,sampledAt}),
+    hudTimeWithLiveGap:(t)=>t,
     displayCornerHud:(b,t,s)=>{reading=s;},clearTimeout(){}});
   vm.runInContext(section('  function positionCornerHud(button,rect,playerLocal=false){',
     '  const HUD_MODES='),ctx);

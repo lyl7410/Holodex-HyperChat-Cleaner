@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Holodex Touch Controls（手势音量、播放统计与智能自动播放）
 // @namespace    https://github.com/lyl7410/Holodex-HyperChat-Cleaner
-// @version      0.6.55
-// @description  手机版 YouTube 横屏自动尝试系统全屏，被浏览器拦截时自动切换网页铺满全屏兜底，回竖屏一律自动恢复；手势区跨容器避让控制栏。
+// @version      0.6.56
+// @description  左上角播放时间追加显示距最新直播还差多少秒（仅直播、仅真实原生延迟）；保留横屏自动全屏与手势区避让。
 // @match        https://holodex.net/*
 // @match        https://www.holodex.net/*
 // @match        https://www.youtube.com/embed/*
@@ -23,8 +23,8 @@
 // @grant        GM_addValueChangeListener
 // @grant        GM_addStyle
 // @grant        GM_registerMenuCommand
-// @updateURL    https://raw.githubusercontent.com/lyl7410/Holodex-HyperChat-Cleaner/feat/android-landscape-fullscreen-v0642/userscripts/holodex-touch-controls.user.js
-// @downloadURL  https://raw.githubusercontent.com/lyl7410/Holodex-HyperChat-Cleaner/feat/android-landscape-fullscreen-v0642/userscripts/holodex-touch-controls.user.js
+// @updateURL    https://raw.githubusercontent.com/lyl7410/Holodex-HyperChat-Cleaner/main/userscripts/holodex-touch-controls.user.js
+// @downloadURL  https://raw.githubusercontent.com/lyl7410/Holodex-HyperChat-Cleaner/main/userscripts/holodex-touch-controls.user.js
 // ==/UserScript==
 
 (function HolodexTouchControls() {
@@ -639,7 +639,17 @@
     return clock.playing===true||typeof clock.position==='number'&&clock.position>0;
   }
   function compactHudTime(value){
-    return String(value||'—').split(' / ').map(part=>part.replace(/^00:(\d{2}:\d{2})$/,'$1')).join(' / ');
+    return String(value||'—').split(' / ').map(part=>part.replace(/^00:(\d{2}:\d{2})(?= · |$)/,'$1')).join(' / ');
+  }
+  // Live-only suffix: how far the current position is behind the live edge.
+  // Never invented — shown only when the player reports a real latency.
+  function hudLiveGapText(seconds){
+    return Number.isFinite(seconds)&&seconds>=0?'差'+seconds.toFixed(1)+'s':'';
+  }
+  function hudTimeWithLiveGap(time,clock){
+    if(clock?.live!==true||time==='—')return time;
+    const gap=hudLiveGapText(clock.liveLatencySeconds);
+    return gap?time+' · '+gap:time;
   }
   function displayCornerHud(button,time,speed){
     if(!button)return;
@@ -1233,9 +1243,12 @@
     if(!(duration>0)){duration=number(safe(()=>p.getDuration?.()));if(duration>0)durationSource='player-api';}
     if(!(duration>0)&&state.durationSeconds>0){duration=state.durationSeconds;durationSource='video-details';}
     const playerState=safe(()=>p.getPlayerState?.());
+    // The corner HUD appends the live-edge gap to the playback time, so the
+    // shared clock carries the player's real latency for live streams only.
+    const liveLatencySeconds=state.live===true?readPlayerLatency(p).liveLatencySeconds:null;
     return {ready:!!v&&v.readyState>=1||position!=null&&(duration>0||state.live===true),
       playerState:typeof playerState==='number'?playerState:null,playing:!!v&&v.readyState>=2&&v.paused===false,
-      position,duration:duration>0?duration:null,live:state.live,liveReason:state.reason,durationSource};
+      position,duration:duration>0?duration:null,live:state.live,liveReason:state.reason,durationSource,liveLatencySeconds};
   }
   function resolvePlaybackState(state,statusHint){
     if(state?.live===true||state?.live===false)return {...state,reason:state.reason||state.liveReason||
@@ -1733,7 +1746,7 @@
         return;
       }
       positionCornerHud(watchHud,rect);
-      const time=hudWantsTime()?clock.time:'—';
+      const time=hudWantsTime()?hudTimeWithLiveGap(clock.time,clock.state):'—';
       let speed='—';
       if(hudWantsSpeed()){
         bandwidth.start();
@@ -5218,7 +5231,7 @@
           cell.time='—';cell.speed='—';cell.lastSpeed=null;
           clearTimeout(cell.button._hmtcHudTimer);hudSessionStop(cell);return;
         }
-        cell.time=wantTime?playbackTimeText(clock):'—';
+        cell.time=wantTime?hudTimeWithLiveGap(playbackTimeText(clock),clock):'—';
         if(wantSpeed){
           try{
             const target=nativeFrame(row);

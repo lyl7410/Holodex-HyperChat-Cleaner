@@ -1,4 +1,4 @@
-# Holodex / YouTube Touch Controls — v0.6.52 整合底部控制栏避让与连接速度修复
+# Holodex / YouTube Touch Controls — v0.6.56 播放时间追加直播差距
 
 独立的油猴脚本，同时支持 **Holodex 多视图（YouTube iframe）** 和 **普通 YouTube watch/live/shorts 视频页（含移动版）**。v0.6.7 直接在原脚本中整合左上角常驻小标签，无需打开详细控制面板就能查看时间或 YouTube 原生 Connection Speed；保持 v0.6.6 已修复的直播播放位置显示和真实测速逻辑。保留单排五档倍速、手机画质入口、播放后触控修复与 Holodex 智能自动播放；不增加第二个脚本。
 
@@ -10,6 +10,17 @@
 2. 刷新 `holodex.net/multiview` 页面，必要时也刷新 YouTube。**智能自动播放仅适用于 Holodex 多视图 YouTube 格子**；透明音量手势及快捷播放控制额外支持 `youtube.com/watch`、`youtube.com/live/...`、`youtube.com/shorts/...` 和 `m.youtube.com` 的相应页面。YouTube 页面不会启动 Holodex 自动播放引擎。
 3. 触摸手势和播放时间通过 Holodex 页面运行。**Connection Speed、Buffer Health、Live Latency 和原生分辨率**则还需要脚本获得在 `www.youtube.com/embed/*` / `www.youtube-nocookie.com/embed/*` 等第三方 iframe 内运行的权限。
 4. Cleaner 的聊天间距功能已独立更新至 v2.5.0；Quick Add、Channel Name Fix 不需修改。
+
+## v0.6.56：播放时间追加「距最新直播还差多少」
+
+左上角（及自定义角落）HUD 的播放时间后追加直播差距，例如 `01:08:05 · 差3.2s`，一眼看出当前播放位置落后最新直播多少。普通 YouTube 页面与 Holodex 多视图同时生效。
+
+- **仅直播显示**：录像与状态未确认时不追加；差距取自播放器真实原生延迟（`getLiveLatency` 等既有接口），读不到时不追加、不编造。
+- **共享时钟携带延迟**：`readFrameClock` 在确认直播时一并读取原生延迟，多视图经 iframe 桥接透传，无需额外请求。
+- **紧凑格式保留**：不足 1 小时仍压缩为 `03:34 · 差3.2s`；详细面板的独立延迟行不变。
+- **更新地址修复**：`@updateURL`／`@downloadURL` 原指向已删除的 `feat/android-landscape-fullscreen-v0642` 分支，自动更新会失败；本版改回 `main`，脚本管理器可正常检查更新。
+
+**验证**：新增 2 项回归测试（差距格式化／紧凑时间保留后缀、直播时钟携带真实延迟且录像不查询），89 项 Touch Controls 测试全部通过。真机直播延迟数值以 YouTube 原生接口为准。
 
 ## v0.6.52：整合 main 分支的 v0.6.42 与 v0.6.43 修复
 
