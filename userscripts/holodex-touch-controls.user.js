@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Holodex Touch Controls（手势音量、播放统计与智能自动播放）
 // @namespace    https://github.com/lyl7410/Holodex-HyperChat-Cleaner
-// @version      0.6.56
-// @description  左上角播放时间追加显示距最新直播还差多少秒（仅直播、仅真实原生延迟）；保留横屏自动全屏与手势区避让。
+// @version      0.6.57
+// @description  直播差距改用与原生「-0:16」徽标相同的算法（可seek范围末端减播放位置），不再误读播放器延迟接口；保留横屏自动全屏。
 // @match        https://holodex.net/*
 // @match        https://www.holodex.net/*
 // @match        https://www.youtube.com/embed/*
@@ -644,11 +644,14 @@
   // Live-only suffix: how far the current position is behind the live edge.
   // Never invented — shown only when the player reports a real latency.
   function hudLiveGapText(seconds){
-    return Number.isFinite(seconds)&&seconds>=0?'差'+seconds.toFixed(1)+'s':'';
+    if(!Number.isFinite(seconds)||seconds<0)return '';
+    if(seconds<60)return '差'+seconds.toFixed(1)+'s';
+    const whole=Math.floor(seconds);
+    return '差'+Math.floor(whole/60)+':'+String(whole%60).padStart(2,'0');
   }
   function hudTimeWithLiveGap(time,clock){
     if(clock?.live!==true||time==='—')return time;
-    const gap=hudLiveGapText(clock.liveLatencySeconds);
+    const gap=hudLiveGapText(clock.liveEdgeGapSeconds);
     return gap?time+' · '+gap:time;
   }
   function displayCornerHud(button,time,speed){
@@ -1243,12 +1246,26 @@
     if(!(duration>0)){duration=number(safe(()=>p.getDuration?.()));if(duration>0)durationSource='player-api';}
     if(!(duration>0)&&state.durationSeconds>0){duration=state.durationSeconds;durationSource='video-details';}
     const playerState=safe(()=>p.getPlayerState?.());
-    // The corner HUD appends the live-edge gap to the playback time, so the
-    // shared clock carries the player's real latency for live streams only.
-    const liveLatencySeconds=state.live===true?readPlayerLatency(p).liveLatencySeconds:null;
+    // Distance from the playhead to the live edge — the SAME quantity as
+    // YouTube's own "-0:16" badge beside the LIVE label: seekable range end
+    // minus current position. NOT the stats "Live Latency" pipeline metric
+    // (it can report 0 while the viewer is actually behind) and NOT buffer.
+    let liveEdgeGapSeconds=null;
+    if(state.live===true&&position!=null){
+      try{
+        const ranges=v?.seekable;
+        if(ranges?.length){
+          const end=Number(ranges.end(ranges.length-1));
+          if(Number.isFinite(end)&&end>0){
+            const gap=end-position;
+            if(gap>=0&&gap<86400)liveEdgeGapSeconds=gap;
+          }
+        }
+      }catch{}
+    }
     return {ready:!!v&&v.readyState>=1||position!=null&&(duration>0||state.live===true),
       playerState:typeof playerState==='number'?playerState:null,playing:!!v&&v.readyState>=2&&v.paused===false,
-      position,duration:duration>0?duration:null,live:state.live,liveReason:state.reason,durationSource,liveLatencySeconds};
+      position,duration:duration>0?duration:null,live:state.live,liveReason:state.reason,durationSource,liveEdgeGapSeconds};
   }
   function resolvePlaybackState(state,statusHint){
     if(state?.live===true||state?.live===false)return {...state,reason:state.reason||state.liveReason||

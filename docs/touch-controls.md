@@ -1,4 +1,4 @@
-# Holodex / YouTube Touch Controls — v0.6.56 播放时间追加直播差距
+# Holodex / YouTube Touch Controls — v0.6.57 直播差距对齐原生徽标
 
 独立的油猴脚本，同时支持 **Holodex 多视图（YouTube iframe）** 和 **普通 YouTube watch/live/shorts 视频页（含移动版）**。v0.6.7 直接在原脚本中整合左上角常驻小标签，无需打开详细控制面板就能查看时间或 YouTube 原生 Connection Speed；保持 v0.6.6 已修复的直播播放位置显示和真实测速逻辑。保留单排五档倍速、手机画质入口、播放后触控修复与 Holodex 智能自动播放；不增加第二个脚本。
 
@@ -10,6 +10,19 @@
 2. 刷新 `holodex.net/multiview` 页面，必要时也刷新 YouTube。**智能自动播放仅适用于 Holodex 多视图 YouTube 格子**；透明音量手势及快捷播放控制额外支持 `youtube.com/watch`、`youtube.com/live/...`、`youtube.com/shorts/...` 和 `m.youtube.com` 的相应页面。YouTube 页面不会启动 Holodex 自动播放引擎。
 3. 触摸手势和播放时间通过 Holodex 页面运行。**Connection Speed、Buffer Health、Live Latency 和原生分辨率**则还需要脚本获得在 `www.youtube.com/embed/*` / `www.youtube-nocookie.com/embed/*` 等第三方 iframe 内运行的权限。
 4. Cleaner 的聊天间距功能已独立更新至 v2.5.0；Quick Add、Channel Name Fix 不需修改。
+
+## v0.6.57：直播差距改用原生「-0:16」徽标同款算法
+
+实机截图发现 v0.6.56 的差距数值不对：角标显示 `差0.0s`，而播放器「正在直播」旁的原生徽标显示 `-0:16`。根源是 v0.6.56 读取的是播放器统计口径的「Live Latency」接口（该直播上返回 0），它与「当前播放位置距最新直播还差多少」不是同一个量。
+
+本版改为与 YouTube 原生徽标完全相同的算法：**可 seek 范围末端 − 当前播放位置**（`seekable.end − currentTime`），这正是原生 `-0:16` 的来源，也是脚本「追到最新直播」功能定位直播边缘所用的同一范围。
+
+- 字段更名为 `liveEdgeGapSeconds`，与统计面板的「直播延迟」（管线延迟，仍走原生接口）明确区分，互不影响。
+- 小于 60 秒显示 `差16.0s`，达到 1 分钟显示 `差2:05`，与原生徽标读法一致。
+- 仅在确认直播、位置有效且 seekable 范围可用时显示；读不到不追加、不编造，录像不显示。
+- 不再为差距读取任何播放器延迟接口，无额外 API 调用。
+
+**验证**：重写 2 项回归测试——管线延迟接口报 0 时仍按 seekable 边缘算出 16 秒、无 seekable 范围不编造、录像不携带差距；89 项 Touch Controls 测试全部通过。
 
 ## v0.6.56：播放时间追加「距最新直播还差多少」
 

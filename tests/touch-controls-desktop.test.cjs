@@ -702,32 +702,41 @@ test('HUD appends the real live-edge gap to the time and keeps compact clock for
   const f=cornerHudContext();
   assert.equal(f.ctx.hudLiveGapText(3.25),'差3.3s');
   assert.equal(f.ctx.hudLiveGapText(0),'差0.0s');
+  assert.equal(f.ctx.hudLiveGapText(16),'差16.0s');
+  assert.equal(f.ctx.hudLiveGapText(65),'差1:05');
+  assert.equal(f.ctx.hudLiveGapText(125.9),'差2:05');
   assert.equal(f.ctx.hudLiveGapText(null),'');
   assert.equal(f.ctx.hudLiveGapText(-1),'');
-  assert.equal(f.ctx.hudTimeWithLiveGap('01:08:05',{live:true,liveLatencySeconds:3.2}),'01:08:05 · 差3.2s');
-  assert.equal(f.ctx.hudTimeWithLiveGap('01:08:05',{live:true,liveLatencySeconds:null}),'01:08:05');
-  assert.equal(f.ctx.hudTimeWithLiveGap('01:08:05',{live:false,liveLatencySeconds:3.2}),'01:08:05');
-  assert.equal(f.ctx.hudTimeWithLiveGap('—',{live:true,liveLatencySeconds:3.2}),'—');
-  assert.equal(f.ctx.compactHudTime('00:03:34 · 差3.2s'),'03:34 · 差3.2s');
+  assert.equal(f.ctx.hudTimeWithLiveGap('01:08:05',{live:true,liveEdgeGapSeconds:16}),'01:08:05 · 差16.0s');
+  assert.equal(f.ctx.hudTimeWithLiveGap('01:08:05',{live:true,liveEdgeGapSeconds:null}),'01:08:05');
+  assert.equal(f.ctx.hudTimeWithLiveGap('01:08:05',{live:false,liveEdgeGapSeconds:16}),'01:08:05');
+  assert.equal(f.ctx.hudTimeWithLiveGap('—',{live:true,liveEdgeGapSeconds:16}),'—');
+  assert.equal(f.ctx.compactHudTime('00:03:34 · 差16.0s'),'03:34 · 差16.0s');
   assert.equal(f.ctx.compactHudTime('00:03:34'),'03:34');
   assert.equal(f.ctx.compactHudTime('00:03:34 / 00:10:00'),'03:34 / 10:00');
   const button=f.ctx.createCornerHud();
   f.setMode('time');
-  f.ctx.displayCornerHud(button,f.ctx.hudTimeWithLiveGap('00:03:34',{live:true,liveLatencySeconds:3.2}),'—');
-  assert.equal(button._hmtcHudParts.time.textContent,'03:34 · 差3.2s');
+  f.ctx.displayCornerHud(button,f.ctx.hudTimeWithLiveGap('00:03:34',{live:true,liveEdgeGapSeconds:16}),'—');
+  assert.equal(button._hmtcHudParts.time.textContent,'03:34 · 差16.0s');
 });
-test('frame clock carries real live latency for the HUD gap suffix',()=>{
+test('frame clock measures the live-edge gap like the native -0:16 badge, not pipeline latency',()=>{
   let live=true;
-  const ctx=vm.createContext({youtubeWatchLiveState:()=>({live}),
-    nativeLatencySeconds:raw=>Number.isFinite(raw?.liveLatencySeconds)?raw.liveLatencySeconds:null});
+  const ctx=vm.createContext({youtubeWatchLiveState:()=>({live})});
   vm.runInContext(section('  function readFrameClock(', '  function youtubeWatchLiveState('),ctx);
-  const p={getVideoData:()=>({video_id:'abcdefghijk'}),getLiveLatency:()=>3.2,getCurrentTime:()=>4085};
-  const v={readyState:4,currentTime:4085,duration:Infinity,paused:false};
+  // A pipeline-latency API reporting 0 must NOT be used: the playhead is
+  // 16s behind the seekable edge, exactly what YouTube's badge shows.
+  const p={getVideoData:()=>({video_id:'abcdefghijk'}),getLiveLatency:()=>0,getCurrentTime:()=>4085};
+  const v={readyState:4,currentTime:4085,duration:Infinity,paused:false,
+    seekable:{length:1,start:()=>0,end:()=>4101}};
   const clock=ctx.readFrameClock({},()=>p,()=>v,{},'abcdefghijk');
-  assert.equal(clock.live,true);assert.equal(clock.liveLatencySeconds,3.2);
+  assert.equal(clock.live,true);assert.equal(clock.liveEdgeGapSeconds,16);
+  // No seekable range: no invented gap.
+  const noRange=ctx.readFrameClock({},()=>p,()=>({...v,seekable:{length:0}}),{},'abcdefghijk');
+  assert.equal(noRange.liveEdgeGapSeconds,null);
+  // VOD never carries a live gap.
   live=false;
   const vod=ctx.readFrameClock({},()=>p,()=>({...v,duration:7674}),{},'abcdefghijk');
-  assert.equal(vod.live,false);assert.equal(vod.liveLatencySeconds,null);
+  assert.equal(vod.live,false);assert.equal(vod.liveEdgeGapSeconds,null);
 });
 test('watch HUD forwards cache timestamp and uses the same two-pixel viewport-safe position',()=>{
   const button={style:{},classList:{toggle(){}},isConnected:true},
