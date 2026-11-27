@@ -1307,8 +1307,7 @@
   function renderMediaKind(panel,state){
     const badge=panel?.querySelector('[data-hmtc-media-kind]');
     if(!badge)return;
-    // Holodex reuses its existing red LIVE label as the jump control.
-    // The YouTube watch-panel badge remains a noninteractive span.
+    // Reuse the red LIVE label as the jump control on both Holodex and YouTube.
     const goLiveButton=panel?.querySelector('[data-action="goLive"]');
     if(goLiveButton){
       const isLive=state?.live===true;
@@ -2029,7 +2028,8 @@
         '<div class="head"><strong data-id="title">YouTube</strong>',
         '<button data-action="close" aria-label="关闭面板">✕</button></div>',
         '<div class="hmtc-live-status" data-hmtc-latency-metric data-kind="unknown">',
-        '<span class="hmtc-media-kind" data-hmtc-media-kind>待确认</span>',
+        '<button type="button" class="hmtc-media-kind hmtc-live-jump" data-hmtc-media-kind',
+        ' data-action="goLive" aria-label="尚未确认直播状态，不能追新" disabled>待确认</button>',
         '<span data-hmtc-latency-label>视频状态</span><strong data-hmtc-latency-value>识别中</strong></div>',
         '<div class="grid">',
         '<div class="metric hmtc-yt-time-metric"><label data-id="timeLabel" data-hmtc-time-label>播放时间</label>',
@@ -2113,6 +2113,25 @@
         if(action==='close'){close();return;}
         try{
 
+          if(action==='goLive'){
+            const btn=e.target.closest('button[data-action]');
+            if(!btn||btn.dataset.kind!=='live'||btn.disabled||btn.dataset.pending==='1')return;
+            btn.dataset.pending='1';
+            btn.disabled=true;
+            btn.setAttribute('aria-disabled','true');
+            try{
+              const result=await controls.goLive();
+              text('hint',result.message||'已请求直播追新');
+              refreshSheet();
+            }catch(error){
+              text('hint','直播追新失败：'+error.message);
+            }finally{
+              delete btn.dataset.pending;
+              btn.disabled=btn.dataset.kind!=='live';
+              btn.setAttribute('aria-disabled',btn.disabled?'true':'false');
+            }
+            return;
+          }
           if(action==='qualityPreset'){
             await applyQualitySelection(e.target.closest('button[data-action]').dataset.quality);
             return;
