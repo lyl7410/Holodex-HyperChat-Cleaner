@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Holodex Touch Controls（手势音量、播放统计与智能自动播放）
 // @namespace    https://github.com/lyl7410/Holodex-HyperChat-Cleaner
-// @version      0.6.58
+// @version      0.6.59
 // @description  修复直播时间差固定显示 60:00 的问题（过滤滚动 DVR 窗口并优先读取原生进度状态与徽标），改用更简洁的「-16.0s / -2:05」符号显示。
 // @match        https://holodex.net/*
 // @match        https://www.holodex.net/*
