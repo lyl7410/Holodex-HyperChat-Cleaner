@@ -1278,7 +1278,8 @@ test('watch page latency reader accepts the real payload, handles failing APIs a
   const p={getLiveLatency(){throw Error('unavailable');},getStatsForNerds:()=>({live_latency_secs:'0.00s'})};
   assert.equal(ctx.readPlayerLatency(p).liveLatencySeconds,0);
   assert.equal(ctx.readPlayerLatency({getStatsForNerds:()=>({live_latency_secs:null})}).liveLatencySeconds,null);
-  assert.ok(source.includes('if(currentClock.state.live===true)renderLatency(sheet,readPlayerLatency(p()))'));
+  assert.ok(source.includes('const latency=readPlayerLatency(p());'))
+  assert.ok(source.includes('latency.liveLatencySeconds=net.liveLatencySeconds;'));
 });
 
 // Minimal DOM movement model: verifies node identity and restoration, while

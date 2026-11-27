@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Holodex Touch Controls（手势音量、播放统计与智能自动播放）
 // @namespace    https://github.com/lyl7410/Holodex-HyperChat-Cleaner
-// @version      0.6.60
+// @version      0.6.61
 // @description  修复直播时间差固定显示 60:00 的问题（过滤滚动 DVR 窗口并优先读取原生进度状态与徽标），改用更简洁的「-16.0s / -2:05」符号显示。
 // @match        https://holodex.net/*
 // @match        https://www.holodex.net/*
@@ -1809,7 +1809,15 @@
       const currentClock=readWatchClock();
       text('timeLabel','播放时间');
       renderMediaKind(sheet,currentClock.state);
-      if(currentClock.state.live===true)renderLatency(sheet,readPlayerLatency(p()));
+      const net=bandwidth.read();
+      if(currentClock.state.live===true){
+        const latency=readPlayerLatency(p());
+        if(latency.liveLatencySeconds==null&&Number.isFinite(net?.liveLatencySeconds)&&net.liveLatencySeconds>=0){
+          latency.liveLatencySeconds=net.liveLatencySeconds;
+          delete latency.latencyReason;
+        }
+        renderLatency(sheet,latency);
+      }
       text('time',currentClock.time);
       text('vol',vol()+'%');text('mute',muted()?'🔇':'🔊');
       const vslider=sheet.querySelector('[data-id="slider"]');
@@ -1822,7 +1830,6 @@
       // Reuse the proven Holodex native collector strategy. The old watch
       // view read only a few object keys and never enabled the underlying
       // Stats-for-nerds engine, so speed stayed "—" while time/buffer worked.
-      const net=bandwidth.read();
       text('speed',net.available?
         (net.bandwidthKbps/1000).toFixed(2)+' Mbps'+
         (net.stale?' · 上次':''):'—');
