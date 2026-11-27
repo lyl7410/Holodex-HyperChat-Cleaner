@@ -701,13 +701,14 @@ test('HUD uses separate colored readings in all modes and cache timer expires wi
 test('HUD appends the real live-edge gap to the time and keeps compact clock formatting',()=>{
   const f=cornerHudContext();
   assert.equal(f.ctx.hudLiveGapText(3.25),'-3.3s');
-  assert.equal(f.ctx.hudLiveGapText(0),'-0.0s');
+  assert.equal(f.ctx.hudLiveGapText(0),'');
   assert.equal(f.ctx.hudLiveGapText(16),'-16.0s');
   assert.equal(f.ctx.hudLiveGapText(65),'-1:05');
   assert.equal(f.ctx.hudLiveGapText(125.9),'-2:05');
   assert.equal(f.ctx.hudLiveGapText(null),'');
   assert.equal(f.ctx.hudLiveGapText(-1),'');
   assert.equal(f.ctx.hudTimeWithLiveGap('01:08:05',{live:true,liveEdgeGapSeconds:16}),'01:08:05 · -16.0s');
+  assert.equal(f.ctx.hudTimeWithLiveGap('01:08:05',{live:true,liveEdgeGapSeconds:0}),'01:08:05');
   assert.equal(f.ctx.hudTimeWithLiveGap('01:08:05',{live:true,liveEdgeGapSeconds:null}),'01:08:05');
   assert.equal(f.ctx.hudTimeWithLiveGap('01:08:05',{live:false,liveEdgeGapSeconds:16}),'01:08:05');
   assert.equal(f.ctx.hudTimeWithLiveGap('—',{live:true,liveEdgeGapSeconds:16}),'—');

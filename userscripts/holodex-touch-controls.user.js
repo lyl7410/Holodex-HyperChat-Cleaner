@@ -644,7 +644,7 @@
   // Live-only suffix: how far the current position is behind the live edge.
   // Never invented — shown only when the player reports a real latency.
   function hudLiveGapText(seconds){
-    if(!Number.isFinite(seconds)||seconds<0)return '';
+    if(!Number.isFinite(seconds)||seconds<0.05)return '';
     if(seconds<60)return '-'+seconds.toFixed(1)+'s';
     const whole=Math.floor(seconds);
     return '-'+Math.floor(whole/60)+':'+String(whole%60).padStart(2,'0');
