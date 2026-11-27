@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Holodex Touch Controls（手势音量、播放统计与智能自动播放）
 // @namespace    https://github.com/lyl7410/Holodex-HyperChat-Cleaner
-// @version      0.6.63
+// @version      0.6.64
 // @description  修复直播时间差固定显示 60:00 的问题（过滤滚动 DVR 窗口并优先读取原生进度状态与徽标），改用更简洁的「-16.0s / -2:05」符号显示。
 // @match        https://holodex.net/*
 // @match        https://www.holodex.net/*
@@ -355,7 +355,6 @@
     #hmtc-sheet .hmtc-live-status[data-state="available"] strong,
     #hmtc-yt-panel .hmtc-live-status[data-state="available"] strong{color:#a7ebe0}
     .hmtc-live-status .hmtc-media-kind[data-kind="live"]::before{content:'●';margin-right:4px;font-size:8px}
-    #hmtc-sheet .hmtc-playtime-metric{grid-column:1/-1}
     #hmtc-sheet .head .title,#hmtc-yt-panel .head>strong{
       white-space:normal!important;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
   `);
@@ -373,20 +372,19 @@
     .hmtc-desktop-panel :is(.note,.hint,.hmtc-yt-quality-tip,.speedFreshness){color:var(--hmtc-pending)!important}
     .hmtc-desktop-panel .setting-summary{color:var(--hmtc-label)!important;font-size:11px!important}
     .hmtc-desktop-panel button:disabled{opacity:.55;cursor:default}
-    .hmtc-desktop-panel .hmtc-compact-stats{padding:6px;margin:4px 0;background:#ffffff08;border-radius:6px}
-    .hmtc-desktop-panel .hmtc-compact-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:baseline;gap:1px 4px}
-    .hmtc-desktop-panel .hmtc-compact-row+.hmtc-compact-row{margin-top:0}
+    .hmtc-desktop-panel .hmtc-compact-stats{padding:6px 8px;margin:4px 0;background:#ffffff08;border-radius:6px}
+    .hmtc-desktop-panel .hmtc-compact-row{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,.95fr);align-items:baseline;gap:2px 8px}
+    .hmtc-desktop-panel .hmtc-compact-row+.hmtc-compact-row{margin-top:2px}
     .hmtc-desktop-panel .hmtc-compact-row[hidden],
     .hmtc-desktop-panel .hmtc-compact-stats>[hidden],
     .hmtc-desktop-panel .grid:empty{display:none!important}
     .hmtc-desktop-panel .hmtc-compact-row>:is(.metric,.net,.hmtc-live-status){
-      --hmtc-metric-label-width:44px;
+      --hmtc-metric-label-width:46px;
       display:grid!important;grid-template-columns:var(--hmtc-metric-label-width) minmax(0,1fr);align-items:baseline;gap:4px!important;
       min-width:0;max-width:100%;min-height:19px;padding:0!important;margin:0!important;
       border:0!important;background:none!important;box-shadow:none!important;border-radius:0!important;line-height:20px}
     .hmtc-desktop-panel .hmtc-compact-row>:only-child{grid-column:1/-1}
-    .hmtc-desktop-panel .hmtc-compact-row>.hmtc-playtime-metric:not(:only-child){grid-column:auto!important}
-    .hmtc-desktop-panel .hmtc-compact-row>:nth-child(2){--hmtc-metric-label-width:22px}
+    .hmtc-desktop-panel .hmtc-compact-row>:nth-child(2){--hmtc-metric-label-width:36px}
     .hmtc-desktop-panel .hmtc-compact-row>.hmtc-live-status{
       grid-template-columns:var(--hmtc-metric-label-width) max-content max-content;justify-content:start}
     .hmtc-desktop-panel .hmtc-compact-stats :is(label,.sub,[data-hmtc-latency-label]){
@@ -3366,18 +3364,13 @@
     margin-bottom:5px;cursor:pointer;min-height:23px;display:flex;align-items:center;justify-content:center}
   #hmtc-sheet .head{min-height:43px;cursor:pointer}
   #hmtc-sheet .head button{cursor:pointer}
-  #hmtc-sheet .net{
-    padding:9px 10px;background:rgba(23,69,75,.36);
-    border-radius:11px;border:1px solid #7fe4e02e;min-width:0}
-  #hmtc-sheet .speed{font-size:16px;line-height:1.35;font-weight:700;font-variant-numeric:tabular-nums;color:#f4ffff}
-  #hmtc-sheet .unit{font-size:12px;font-weight:600;color:#b2e9e7;margin-left:4px}
-  #hmtc-sheet .speedFreshness{font-size:10px;color:#b2e9e7;margin-left:6px}
-  #hmtc-sheet .sub{font-size:11px;color:#b7d1db;line-height:1.35;margin-bottom:4px;overflow-wrap:anywhere}
   #hmtc-sheet .grid{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:8px}
   #hmtc-sheet .metric{padding:9px 10px;border-radius:11px;
     background:rgba(255,255,255,.065);border:1px solid #ffffff16;min-width:0}
-  #hmtc-sheet .metric label{display:block;font-size:11px;color:#b8c7d7;margin-bottom:4px}
-  #hmtc-sheet .metric strong{font-size:15px;font-weight:700;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+  #hmtc-sheet .metric label,#hmtc-sheet .sub{display:block;font-size:11px;line-height:1.35;color:#b8c7d7;margin-bottom:4px;overflow-wrap:anywhere}
+  #hmtc-sheet .metric strong,#hmtc-sheet .speed{font-size:15px;line-height:1.35;font-weight:700;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;color:#f4ffff}
+  #hmtc-sheet .unit{font-size:12px;font-weight:600;color:#b2e9e7;margin-left:4px}
+  #hmtc-sheet .speedFreshness{font-size:10px;color:#b2e9e7;margin-left:6px}
   #hmtc-sheet .hmtc-playtime-metric strong{font-size:clamp(13px,3.4vw,17px);
     line-height:1.35;color:#f4ffff}
   #hmtc-sheet .hmtc-play-controls{margin-top:8px;padding:9px 10px;border-radius:12px;
