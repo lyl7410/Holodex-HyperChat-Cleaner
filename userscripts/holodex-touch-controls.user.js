@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Holodex Touch Controls（手势音量、播放统计与智能自动播放）
 // @namespace    https://github.com/lyl7410/Holodex-HyperChat-Cleaner
-// @version      0.6.57
-// @description  直播差距改用与原生「-0:16」徽标相同的算法（可seek范围末端减播放位置），不再误读播放器延迟接口；保留横屏自动全屏。
+// @version      0.6.58
+// @description  修复直播时间差固定显示 60:00 的问题（过滤滚动 DVR 窗口并优先读取原生进度状态与徽标），改用更简洁的「-16.0s / -2:05」符号显示。
 // @match        https://holodex.net/*
 // @match        https://www.holodex.net/*
 // @match        https://www.youtube.com/embed/*
@@ -645,9 +645,9 @@
   // Never invented — shown only when the player reports a real latency.
   function hudLiveGapText(seconds){
     if(!Number.isFinite(seconds)||seconds<0)return '';
-    if(seconds<60)return '差'+seconds.toFixed(1)+'s';
+    if(seconds<60)return '-'+seconds.toFixed(1)+'s';
     const whole=Math.floor(seconds);
-    return '差'+Math.floor(whole/60)+':'+String(whole%60).padStart(2,'0');
+    return '-'+Math.floor(whole/60)+':'+String(whole%60).padStart(2,'0');
   }
   function hudTimeWithLiveGap(time,clock){
     if(clock?.live!==true||time==='—')return time;
@@ -1251,17 +1251,44 @@
     // minus current position. NOT the stats "Live Latency" pipeline metric
     // (it can report 0 while the viewer is actually behind) and NOT buffer.
     let liveEdgeGapSeconds=null;
-    if(state.live===true&&position!=null){
-      try{
-        const ranges=v?.seekable;
-        if(ranges?.length){
-          const end=Number(ranges.end(ranges.length-1));
-          if(Number.isFinite(end)&&end>0){
-            const gap=end-position;
-            if(gap>=0&&gap<86400)liveEdgeGapSeconds=gap;
+    if(state.live===true){
+      const badgeText=safe(()=>(p.querySelector?.('.ytp-time-display .ytp-time-current')||
+        pageDoc?.querySelector?.('.ytp-time-display .ytp-time-current, .ytm-time-display .ytp-time-current'))?.textContent);
+      const badgeMatch=typeof badgeText==='string'&&badgeText.trim().match(/^[-−]\s*(?:(\d+):)?(\d{1,2}):(\d{2})$/);
+      if(badgeMatch){
+        liveEdgeGapSeconds=(Number(badgeMatch[1]||0)*3600)+(Number(badgeMatch[2])*60)+Number(badgeMatch[3]);
+      }
+      if(liveEdgeGapSeconds==null){
+        const ps=safe(()=>p.getProgressState?.());
+        if(ps&&typeof ps==='object'){
+          if(ps.isAtLiveHead===true)liveEdgeGapSeconds=0;
+          else if(Number.isFinite(Number(ps.seekableEnd))&&Number(ps.seekableEnd)>0&&Number.isFinite(Number(ps.current))){
+            const gap=Number(ps.seekableEnd)-Number(ps.current);
+            const matchesMediaDuration=Number.isFinite(v?.duration)&&v.duration>0&&Math.abs(Number(ps.seekableEnd)-v.duration)<1;
+            if(!(matchesMediaDuration&&gap>=3590)&&gap>=0&&gap<86400)liveEdgeGapSeconds=gap;
           }
         }
-      }catch{}
+      }
+      if(liveEdgeGapSeconds==null){
+        const liveBadge=safe(()=>p.querySelector?.('.ytp-live-badge')||pageDoc?.querySelector?.('.ytp-live-badge'));
+        if(liveBadge&&(liveBadge.disabled===true||liveBadge.hasAttribute?.('disabled')))liveEdgeGapSeconds=0;
+      }
+      if(liveEdgeGapSeconds==null&&position!=null){
+        try{
+          const ranges=v?.seekable;
+          if(ranges?.length){
+            const idx=ranges.length-1;
+            const start=Number(ranges.start(idx));
+            const end=Number(ranges.end(idx));
+            if(Number.isFinite(end)&&end>0){
+              const gap=end-position;
+              const matchesMediaDuration=Number.isFinite(v?.duration)&&v.duration>0&&Math.abs(end-v.duration)<1;
+              const rollingHourWindow=Number.isFinite(start)&&Math.abs((end-start)-3600)<2&&Math.abs(gap-3600)<2;
+              if(!matchesMediaDuration&&!rollingHourWindow&&gap>=0&&gap<86400)liveEdgeGapSeconds=gap;
+            }
+          }
+        }catch{}
+      }
     }
     return {ready:!!v&&v.readyState>=1||position!=null&&(duration>0||state.live===true),
       playerState:typeof playerState==='number'?playerState:null,playing:!!v&&v.readyState>=2&&v.paused===false,

@@ -700,26 +700,26 @@ test('HUD uses separate colored readings in all modes and cache timer expires wi
 });
 test('HUD appends the real live-edge gap to the time and keeps compact clock formatting',()=>{
   const f=cornerHudContext();
-  assert.equal(f.ctx.hudLiveGapText(3.25),'差3.3s');
-  assert.equal(f.ctx.hudLiveGapText(0),'差0.0s');
-  assert.equal(f.ctx.hudLiveGapText(16),'差16.0s');
-  assert.equal(f.ctx.hudLiveGapText(65),'差1:05');
-  assert.equal(f.ctx.hudLiveGapText(125.9),'差2:05');
+  assert.equal(f.ctx.hudLiveGapText(3.25),'-3.3s');
+  assert.equal(f.ctx.hudLiveGapText(0),'-0.0s');
+  assert.equal(f.ctx.hudLiveGapText(16),'-16.0s');
+  assert.equal(f.ctx.hudLiveGapText(65),'-1:05');
+  assert.equal(f.ctx.hudLiveGapText(125.9),'-2:05');
   assert.equal(f.ctx.hudLiveGapText(null),'');
   assert.equal(f.ctx.hudLiveGapText(-1),'');
-  assert.equal(f.ctx.hudTimeWithLiveGap('01:08:05',{live:true,liveEdgeGapSeconds:16}),'01:08:05 · 差16.0s');
+  assert.equal(f.ctx.hudTimeWithLiveGap('01:08:05',{live:true,liveEdgeGapSeconds:16}),'01:08:05 · -16.0s');
   assert.equal(f.ctx.hudTimeWithLiveGap('01:08:05',{live:true,liveEdgeGapSeconds:null}),'01:08:05');
   assert.equal(f.ctx.hudTimeWithLiveGap('01:08:05',{live:false,liveEdgeGapSeconds:16}),'01:08:05');
   assert.equal(f.ctx.hudTimeWithLiveGap('—',{live:true,liveEdgeGapSeconds:16}),'—');
-  assert.equal(f.ctx.compactHudTime('00:03:34 · 差16.0s'),'03:34 · 差16.0s');
+  assert.equal(f.ctx.compactHudTime('00:03:34 · -16.0s'),'03:34 · -16.0s');
   assert.equal(f.ctx.compactHudTime('00:03:34'),'03:34');
   assert.equal(f.ctx.compactHudTime('00:03:34 / 00:10:00'),'03:34 / 10:00');
   const button=f.ctx.createCornerHud();
   f.setMode('time');
   f.ctx.displayCornerHud(button,f.ctx.hudTimeWithLiveGap('00:03:34',{live:true,liveEdgeGapSeconds:16}),'—');
-  assert.equal(button._hmtcHudParts.time.textContent,'03:34 · 差16.0s');
+  assert.equal(button._hmtcHudParts.time.textContent,'03:34 · -16.0s');
 });
-test('frame clock measures the live-edge gap like the native -0:16 badge, not pipeline latency',()=>{
+test('frame clock measures the live-edge gap like the native -0:16 badge, not pipeline latency or 60:00 DVR window',()=>{
   let live=true;
   const ctx=vm.createContext({youtubeWatchLiveState:()=>({live})});
   vm.runInContext(section('  function readFrameClock(', '  function youtubeWatchLiveState('),ctx);
@@ -730,6 +730,27 @@ test('frame clock measures the live-edge gap like the native -0:16 badge, not pi
     seekable:{length:1,start:()=>0,end:()=>4101}};
   const clock=ctx.readFrameClock({},()=>p,()=>v,{},'abcdefghijk');
   assert.equal(clock.live,true);assert.equal(clock.liveEdgeGapSeconds,16);
+  // Rolling 60:00 DVR window (seekable = [t, t+3600] or [0, 3600] matching video.duration)
+  // must NOT report a fake 3600s (60:00) lag.
+  const dvrDurationClock=ctx.readFrameClock({},()=>p,()=>({...v,currentTime:0,duration:3600,
+    seekable:{length:1,start:()=>0,end:()=>3600}}),{},'abcdefghijk');
+  assert.equal(dvrDurationClock.liveEdgeGapSeconds,null);
+  const dvrSlidingClock=ctx.readFrameClock({},()=>p,()=>({...v,currentTime:120,duration:Infinity,
+    seekable:{length:1,start:()=>120,end:()=>3720}}),{},'abcdefghijk');
+  assert.equal(dvrSlidingClock.liveEdgeGapSeconds,null);
+  // Native DOM "-0:16" badge overrides any rolling DVR seekable range.
+  const domPlayer={...p,querySelector:sel=>sel.includes('.ytp-time-current')?{textContent:'-0:16'}:null};
+  const domClock=ctx.readFrameClock({},()=>domPlayer,()=>({...v,currentTime:120,duration:3600,
+    seekable:{length:1,start:()=>120,end:()=>3720}}),{},'abcdefghijk');
+  assert.equal(domClock.liveEdgeGapSeconds,16);
+  // getProgressState() isAtLiveHead and seekableEnd-current are honored.
+  const headPlayer={...p,getProgressState:()=>({isAtLiveHead:true,current:120,seekableEnd:3720})};
+  assert.equal(ctx.readFrameClock({},()=>headPlayer,()=>v,{},'abcdefghijk').liveEdgeGapSeconds,0);
+  const behindPlayer={...p,getProgressState:()=>({isAtLiveHead:false,current:4085,seekableEnd:4101})};
+  assert.equal(ctx.readFrameClock({},()=>behindPlayer,()=>({...v,seekable:{length:0}}),{},'abcdefghijk').liveEdgeGapSeconds,16);
+  // Disabled .ytp-live-badge indicates at-live-edge (0s).
+  const liveBadgePlayer={...p,querySelector:sel=>sel.includes('.ytp-live-badge')?{disabled:true}:null};
+  assert.equal(ctx.readFrameClock({},()=>liveBadgePlayer,()=>({...v,seekable:{length:0}}),{},'abcdefghijk').liveEdgeGapSeconds,0);
   // No seekable range: no invented gap.
   const noRange=ctx.readFrameClock({},()=>p,()=>({...v,seekable:{length:0}}),{},'abcdefghijk');
   assert.equal(noRange.liveEdgeGapSeconds,null);
