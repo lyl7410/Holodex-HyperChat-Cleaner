@@ -1263,6 +1263,8 @@ test('status row separates live latency from title, disappears on recordings and
   assert.equal(ui.value.textContent,'0.00 s');assert.equal(ui.metric.hidden,false);
   assert.equal(ui.metric.dataset.state,'available');
   ctx.renderLatency(ui.panel,{liveLatencySeconds:null});assert.equal(ui.value.textContent,'暂未提供');
+  ctx.renderLatency(ui.panel,{liveLatencySeconds:null,liveEdgeGapSeconds:16});assert.equal(ui.value.textContent,'16.00 s');
+  ctx.renderLatency(ui.panel,{liveLatencySeconds:0,liveEdgeGapSeconds:16});assert.equal(ui.value.textContent,'16.00 s');
   ctx.renderMediaKind(ui.panel,{live:false});assert.equal(ui.metric.hidden,true);assert.equal(ui.time.textContent,'录像 · 播放时间');
   ctx.renderMediaKind(ui.panel,{live:null});assert.equal(ui.metric.hidden,false);assert.equal(ui.value.textContent,'识别中');
   assert.equal(ui.label.textContent,'视频状态');assert.equal(ui.time.textContent,'播放时间');

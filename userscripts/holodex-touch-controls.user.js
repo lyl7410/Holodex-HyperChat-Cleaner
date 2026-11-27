@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Holodex Touch Controls（手势音量、播放统计与智能自动播放）
 // @namespace    https://github.com/lyl7410/Holodex-HyperChat-Cleaner
-// @version      0.6.61
+// @version      0.6.62
 // @description  修复直播时间差固定显示 60:00 的问题（过滤滚动 DVR 窗口并优先读取原生进度状态与徽标），改用更简洁的「-16.0s / -2:05」符号显示。
 // @match        https://holodex.net/*
 // @match        https://www.holodex.net/*
@@ -1338,11 +1338,16 @@
     const metric=panel?.querySelector('[data-hmtc-latency-metric]');
     const value=panel?.querySelector('[data-hmtc-latency-value]');
     if(!metric||!value)return;
-    const available=metric.dataset.kind==='live'&&Number.isFinite(data?.liveLatencySeconds)&&data.liveLatencySeconds>=0;
+    const rawLatency=Number.isFinite(data?.liveLatencySeconds)&&data.liveLatencySeconds>=0?data.liveLatencySeconds:null;
+    const gap=Number.isFinite(data?.liveEdgeGapSeconds)&&data.liveEdgeGapSeconds>=0?data.liveEdgeGapSeconds:null;
+    const effective=(rawLatency!=null&&(rawLatency>0||gap==null||gap<0.05))?rawLatency:gap;
+    const available=metric.dataset.kind==='live'&&effective!=null;
+    const usingGap=available&&effective===gap&&rawLatency!==gap;
     value.textContent=metric.dataset.kind!=='live'?(panel._hmtcCompact?'待确认':'识别中'):
-      available?data.liveLatencySeconds.toFixed(2)+' s':panel._hmtcCompact?'未提供':'暂未提供';
+      available?effective.toFixed(2)+' s':panel._hmtcCompact?'未提供':'暂未提供';
     metric.dataset.state=available?'available':'pending';
-    value.title=available?'YouTube 原生返回值；0.00 s 表示原接口报告为零':data?.latencyReason||'等待播放器提供有效延迟';
+    value.title=usingGap?'距离最新直播时间差':
+      available?'YouTube 原生返回值；0.00 s 表示原接口报告为零':data?.latencyReason||'等待播放器提供有效延迟';
     if(panel._hmtcCompact)syncDesktopMetrics(panel);
   }
   function readPlayerLatency(player){
@@ -1816,9 +1821,10 @@
           latency.liveLatencySeconds=net.liveLatencySeconds;
           delete latency.latencyReason;
         }
+        latency.liveEdgeGapSeconds=currentClock.state.liveEdgeGapSeconds;
         renderLatency(sheet,latency);
       }
-      text('time',currentClock.time);
+      text('time',hudTimeWithLiveGap(currentClock.time,currentClock.state));
       text('vol',vol()+'%');text('mute',muted()?'🔇':'🔊');
       const vslider=sheet.querySelector('[data-id="slider"]');
       if(vslider&&document.activeElement!==vslider)vslider.value=String(vol());
@@ -4997,7 +5003,7 @@
       ? data.bufferSeconds.toFixed(1)+' s':'—');
     field('resolution',currentResolution(data?.resolution)||'—');
     if(typeof data?.live==='boolean')renderMediaKind(sheet,data);
-    renderLatency(sheet,data);
+    renderLatency(sheet,{...(data||{}),liveEdgeGapSeconds:sheet?._hmtcLiveEdgeGap});
   }
   function updateSheetRate(data){
     if(!sheet||sheet.hidden||!data)return;
@@ -5062,9 +5068,13 @@
       if(!stillActive())return;
       // Live must NOT hide time. getDuration() on a live YouTube player can
       // be a sliding DVR window, so don't mislabel it as total stream length.
+      sheet._hmtcLiveEdgeGap=v?.live===true?v.liveEdgeGapSeconds:null;
       field('positionLabel','播放时间');
-      field('position',playbackTimeText(v));
+      field('position',hudTimeWithLiveGap(playbackTimeText(v),v));
       renderMediaKind(sheet,v);
+      if(v?.live===true&&Number.isFinite(v.liveEdgeGapSeconds)){
+        renderLatency(sheet,{liveEdgeGapSeconds:v.liveEdgeGapSeconds});
+      }
     }).catch(error=>{
       if(stillActive())field('position','暂时无法读取');
     });
