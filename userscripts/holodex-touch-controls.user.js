@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Holodex Touch Controls（手势音量、播放统计与智能自动播放）
 // @namespace    https://github.com/lyl7410/Holodex-HyperChat-Cleaner
-// @version      0.6.62
+// @version      0.6.63
 // @description  修复直播时间差固定显示 60:00 的问题（过滤滚动 DVR 窗口并优先读取原生进度状态与徽标），改用更简洁的「-16.0s / -2:05」符号显示。
 // @match        https://holodex.net/*
 // @match        https://www.holodex.net/*
@@ -196,17 +196,15 @@
       for(const [node,marker] of compact.originals)marker.replaceWith(node);
       compact.root.remove();delete panel._hmtcCompact;
     }else if(desktop&&!compact){
-      const latency=panel.querySelector?.('[data-hmtc-latency-metric]');
-      if(!latency)return;
-      const reading=(field,id)=>panel.querySelector('[data-field="'+field+'"], [data-id="'+id+'"]');
-      const items={latency,speed:reading('speed','speed')?.closest('.net,.metric'),
-        time:reading('position','time')?.closest('.metric'),
+      const reading=(field,id)=>panel.querySelector?.('[data-field="'+field+'"], [data-id="'+id+'"]');
+      const items={time:reading('position','time')?.closest('.metric'),
         resolution:reading('resolution','resolution')?.closest('.metric'),
+        speed:reading('speed','speed')?.closest('.net,.metric'),
         buffer:reading('health','buffer')?.closest('.metric')};
-      const head=panel.querySelector('.head');
+      const head=panel.querySelector?.('.head');
       if(!head||Object.values(items).some(node=>!node))return;
       const root=document.createElement('div');root.className='hmtc-compact-stats';
-      const rows=Array.from({length:3},()=>{
+      const rows=Array.from({length:2},()=>{
         const row=document.createElement('div');row.className='hmtc-compact-row';root.appendChild(row);return row;
       });
       const originals=Object.values(items).map(node=>{
@@ -214,16 +212,13 @@
       });
       panel._hmtcCompact={root,rows,items,originals};head.after(root);
     }
-    const kind=panel.querySelector?.('[data-hmtc-latency-metric]')?.dataset.kind;
+    const kind=panel.querySelector?.('[data-hmtc-media-kind]')?.dataset.kind;
     if(kind)renderMediaKind(panel,{live:kind==='live'?true:kind==='vod'?false:null});
   }
   function syncDesktopMetrics(panel){
     const compact=panel?._hmtcCompact;if(!compact)return;
-    const {items,rows}=compact,vod=items.latency.dataset.kind==='vod';
-    const groups=vod?[[items.speed,items.buffer],[items.time],[items.resolution]]:
-      [[items.speed,items.latency],[items.time,items.buffer],[items.resolution]];
-    // Keep the hidden latency attached so querySelector bindings stay valid.
-    if(vod)compact.root.appendChild(items.latency);
+    const {items,rows}=compact;
+    const groups=[[items.time,items.resolution],[items.speed,items.buffer]];
     groups.forEach((group,i)=>{
       for(const node of group)if(node.parentNode!==rows[i])rows[i].appendChild(node);
       rows[i].hidden=!group.length;
@@ -1482,14 +1477,14 @@
       '#hmtc-yt-panel button,#hmtc-yt-panel select{border:1px solid #ffffff35;',
       'border-radius:10px;min-height:42px;padding:7px 9px;background:#36495e;',
       'color:#f2f9ff;font:650 13px system-ui;touch-action:manipulation}',
-      '#hmtc-yt-panel .head{display:flex;gap:10px;align-items:center}',
+      '#hmtc-yt-panel .head{display:flex;gap:8px;align-items:center}',
       '#hmtc-yt-panel .head strong{flex:1;min-width:0;white-space:nowrap;',
       'overflow:hidden;text-overflow:ellipsis;font-size:16px}',
-      '#hmtc-yt-panel .grid{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:8px 0}',
-      '#hmtc-yt-panel .metric{padding:8px;border-radius:11px;background:#ffffff0b;min-width:0}',
-      '#hmtc-yt-panel .metric label{display:block;font-size:11px;color:#afc2d1}',
-      '#hmtc-yt-panel .metric b{font-size:15px;overflow-wrap:anywhere}',
-      '#hmtc-yt-panel .hmtc-yt-time-metric b{font-size:clamp(15px,3.9vw,21px);',
+      '#hmtc-yt-panel .grid{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:8px 0}',
+      '#hmtc-yt-panel .metric{padding:9px 10px;border-radius:11px;background:rgba(255,255,255,.06);border:1px solid #ffffff16;min-width:0}',
+      '#hmtc-yt-panel .metric label{display:block;font-size:11px;color:#afc2d1;margin-bottom:3px}',
+      '#hmtc-yt-panel .metric b{font-size:15px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}',
+      '#hmtc-yt-panel .hmtc-yt-time-metric b{font-size:clamp(13px,3.4vw,17px);',
       'font-variant-numeric:tabular-nums;line-height:1.35;color:#fcffff}',
       '#hmtc-yt-panel .row{display:flex;gap:7px;align-items:center;margin-top:8px}',
       '#hmtc-yt-panel .row label{min-width:45px;font-weight:700}',
@@ -1815,15 +1810,6 @@
       text('timeLabel','播放时间');
       renderMediaKind(sheet,currentClock.state);
       const net=bandwidth.read();
-      if(currentClock.state.live===true){
-        const latency=readPlayerLatency(p());
-        if(latency.liveLatencySeconds==null&&Number.isFinite(net?.liveLatencySeconds)&&net.liveLatencySeconds>=0){
-          latency.liveLatencySeconds=net.liveLatencySeconds;
-          delete latency.latencyReason;
-        }
-        latency.liveEdgeGapSeconds=currentClock.state.liveEdgeGapSeconds;
-        renderLatency(sheet,latency);
-      }
       text('time',hudTimeWithLiveGap(currentClock.time,currentClock.state));
       text('vol',vol()+'%');text('mute',muted()?'🔇':'🔊');
       const vslider=sheet.querySelector('[data-id="slider"]');
@@ -2039,11 +2025,9 @@
       sheet.setAttribute('aria-label','YouTube 视频音量、倍速、画质和统计');
       appendStaticPanelMarkup(sheet,[
         '<div class="head"><strong data-id="title">YouTube</strong>',
-        '<button data-action="close" aria-label="关闭面板">✕</button></div>',
-        '<div class="hmtc-live-status" data-hmtc-latency-metric data-kind="unknown">',
         '<button type="button" class="hmtc-media-kind hmtc-live-jump" data-hmtc-media-kind',
         ' data-action="goLive" aria-label="尚未确认直播状态，不能追新" disabled>待确认</button>',
-        '<span data-hmtc-latency-label>视频状态</span><strong data-hmtc-latency-value>识别中</strong></div>',
+        '<button data-action="close" aria-label="关闭面板">✕</button></div>',
         '<div class="grid">',
         '<div class="metric hmtc-yt-time-metric"><label data-id="timeLabel" data-hmtc-time-label>播放时间</label>',
         '<b data-id="time" aria-live="off">—</b></div>',
@@ -3305,30 +3289,31 @@
 
   GM_addStyle(`
   /* Fullscreen shortcut shares the native toolbar row, never a video overlay. */
-  /* LIVE in the existing latency row doubles as the jump-to-live control.
-     A 40px hit target and larger red type, but no extra panel row. */
-  #hmtc-sheet .hmtc-live-status button.hmtc-live-jump{
+  /* LIVE badge in the header doubles as the jump-to-live control without an extra row. */
+  :is(#hmtc-sheet,#hmtc-yt-panel) .head button.hmtc-live-jump{
     flex:none;display:inline-flex;align-items:center;justify-content:center;
-    min-height:40px!important;min-width:74px!important;
-    padding:7px 11px!important;margin:0!important;
-    font:800 17px/1.18 system-ui,sans-serif!important;
-    border-radius:10px!important;border:1px solid #ff98986b!important;
-    background:rgba(145,37,48,.23)!important;color:#ffb0b0!important;
-    white-space:nowrap;touch-action:manipulation;
+    min-height:30px!important;min-width:0!important;
+    padding:4px 10px!important;margin:0!important;
+    font:750 12px/1.2 system-ui,sans-serif!important;
+    border-radius:999px!important;border:1px solid #ff8c8c78!important;
+    background:rgba(165,36,50,.32)!important;color:#ffb8b8!important;
+    white-space:nowrap;touch-action:manipulation;cursor:pointer;
     -webkit-tap-highlight-color:transparent}
-  #hmtc-sheet .hmtc-live-status button.hmtc-live-jump[data-kind="live"]::before{
-    font-size:10px;margin-right:5px;color:#ff6565}
-  #hmtc-sheet .hmtc-live-status button.hmtc-live-jump[data-kind="live"]:active{
-    background:rgba(195,46,64,.48)!important}
-  #hmtc-sheet .hmtc-live-status button.hmtc-live-jump:focus-visible{
+  :is(#hmtc-sheet,#hmtc-yt-panel) .head button.hmtc-live-jump[hidden]{display:none!important}
+  :is(#hmtc-sheet,#hmtc-yt-panel) .head button.hmtc-live-jump[data-kind="live"]::before{
+    content:'●';font-size:8px;margin-right:4px;color:#ff6565}
+  :is(#hmtc-sheet,#hmtc-yt-panel) .head button.hmtc-live-jump[data-kind="live"]:active{
+    background:rgba(195,46,64,.5)!important}
+  :is(#hmtc-sheet,#hmtc-yt-panel) .head button.hmtc-live-jump:focus-visible{
     outline:2px solid #ffb9b9;outline-offset:2px}
-  #hmtc-sheet .hmtc-live-status button.hmtc-live-jump:not([data-kind="live"]){
-    border:0!important;background:transparent!important;
-    color:#d4e3ed!important;font-size:13px!important;
-    min-height:30px!important;min-width:0!important;padding:0 4px!important;
-    cursor:default!important}
-  #hmtc-sheet .hmtc-live-status button.hmtc-live-jump:disabled{
-    cursor:default!important}
+  :is(#hmtc-sheet,#hmtc-yt-panel) .head button.hmtc-live-jump:not([data-kind="live"]){
+    border:1px solid #ffffff20!important;background:#ffffff0e!important;
+    color:#d4e3ed!important;font-size:11px!important;font-weight:650!important;
+    min-height:26px!important;padding:3px 8px!important;cursor:default!important}
+  :is(#hmtc-sheet,#hmtc-yt-panel) .head button.hmtc-live-jump[data-kind="vod"]{color:#b9e5df!important}
+  :is(#hmtc-sheet,#hmtc-yt-panel) .head button.hmtc-live-jump:disabled{cursor:default!important}
+  :is(#hmtc-sheet,#hmtc-yt-panel).hmtc-desktop-panel .head button.hmtc-live-jump{
+    min-height:24px!important;padding:2px 8px!important;font-size:11px!important}
   /* Invisible zones occupy twice the v0.3.1 width, and are 78% tall. */
   .hmtc-edge{position:absolute;z-index:45;top:max(64px,20%);bottom:max(54px,18%);height:auto;width:36%;
     min-width:min(46px,46%);max-width:min(112px,46%);background:transparent;
@@ -3382,19 +3367,18 @@
   #hmtc-sheet .head{min-height:43px;cursor:pointer}
   #hmtc-sheet .head button{cursor:pointer}
   #hmtc-sheet .net{
-    padding:10px 12px 9px;background:linear-gradient(135deg,#17454b,#193450 86%);
-    border-radius:13px;border:1px solid #7fe4e038;margin-top:8px;
-    box-shadow:inset 0 1px 0 #ffffff13}
-  #hmtc-sheet .speed{font-size:clamp(24px,7vw,32px);line-height:1.12;font-weight:750;font-variant-numeric:tabular-nums;letter-spacing:-.02em;margin:3px 0}
-  #hmtc-sheet .unit{font-size:13px;font-weight:600;color:#b2e9e7;margin-left:5px}
-  #hmtc-sheet .speedFreshness{font-size:10px;color:#b2e9e7;margin-left:7px}
-  #hmtc-sheet .sub{font-size:11px;color:#b7d1db;line-height:1.5;overflow-wrap:anywhere}
-  #hmtc-sheet .grid{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px}
+    padding:9px 10px;background:rgba(23,69,75,.36);
+    border-radius:11px;border:1px solid #7fe4e02e;min-width:0}
+  #hmtc-sheet .speed{font-size:16px;line-height:1.35;font-weight:700;font-variant-numeric:tabular-nums;color:#f4ffff}
+  #hmtc-sheet .unit{font-size:12px;font-weight:600;color:#b2e9e7;margin-left:4px}
+  #hmtc-sheet .speedFreshness{font-size:10px;color:#b2e9e7;margin-left:6px}
+  #hmtc-sheet .sub{font-size:11px;color:#b7d1db;line-height:1.35;margin-bottom:4px;overflow-wrap:anywhere}
+  #hmtc-sheet .grid{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:8px}
   #hmtc-sheet .metric{padding:9px 10px;border-radius:11px;
     background:rgba(255,255,255,.065);border:1px solid #ffffff16;min-width:0}
-  #hmtc-sheet .metric label{display:block;font-size:11px;color:#b8c7d7;margin-bottom:5px}
-  #hmtc-sheet .metric strong{font-size:16px;font-weight:700;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
-  #hmtc-sheet .hmtc-playtime-metric strong{font-size:clamp(16px,4vw,21px);
+  #hmtc-sheet .metric label{display:block;font-size:11px;color:#b8c7d7;margin-bottom:4px}
+  #hmtc-sheet .metric strong{font-size:15px;font-weight:700;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+  #hmtc-sheet .hmtc-playtime-metric strong{font-size:clamp(13px,3.4vw,17px);
     line-height:1.35;color:#f4ffff}
   #hmtc-sheet .hmtc-play-controls{margin-top:8px;padding:9px 10px;border-radius:12px;
     background:#243549b8;border:1px solid #ffffff22}
@@ -4654,19 +4638,17 @@
       '<div class="hmtc-dismiss-zone" data-action="dismissHeader" title="轻点任意统计数据收起">',
       '<div class="head" data-action="dismissHeader" title="轻点标题收起">',
       '<div class="title" data-field="title">YouTube</div>',
-      '<button type="button" data-action="close" aria-label="关闭">✕</button></div>',
-      '<div class="hmtc-live-status" data-hmtc-latency-metric data-kind="unknown">',
       '<button type="button" class="hmtc-media-kind hmtc-live-jump" data-hmtc-media-kind',
       ' data-action="goLive" aria-label="尚未确认直播状态，不能追新" disabled>待确认</button>',
-      '<span data-hmtc-latency-label>视频状态</span><strong data-field="latency" data-hmtc-latency-value>识别中</strong></div>',
-      '<div class="net"><div class="sub">连接速度</div>',
-      '<div><span class="speed" data-field="speed">—</span><span class="unit">Mbps</span>',
-      '<span class="speedFreshness" data-field="speedFreshness"></span></div></div>',
+      '<button type="button" data-action="close" aria-label="关闭">✕</button></div>',
       '<div class="grid">',
       '<div class="metric hmtc-playtime-metric"><label data-field="positionLabel" data-hmtc-time-label>播放时间</label>',
       '<strong data-field="position">—</strong></div>',
-      '<div class="metric"><label>缓冲</label><strong data-field="health">—</strong></div>',
       '<div class="metric"><label>分辨率</label><strong data-field="resolution">—</strong></div>',
+      '<div class="net metric"><div class="sub">连接速度</div>',
+      '<div><span class="speed" data-field="speed">—</span><span class="unit">Mbps</span>',
+      '<span class="speedFreshness" data-field="speedFreshness"></span></div></div>',
+      '<div class="metric"><label>缓冲</label><strong data-field="health">—</strong></div>',
       '</div></div>',
       '<div class="hmtc-play-controls">',
       '<div class="hmtc-play-row"><label>播放速度</label></div>',
@@ -5003,7 +4985,6 @@
       ? data.bufferSeconds.toFixed(1)+' s':'—');
     field('resolution',currentResolution(data?.resolution)||'—');
     if(typeof data?.live==='boolean')renderMediaKind(sheet,data);
-    renderLatency(sheet,{...(data||{}),liveEdgeGapSeconds:sheet?._hmtcLiveEdgeGap});
   }
   function updateSheetRate(data){
     if(!sheet||sheet.hidden||!data)return;
@@ -5068,13 +5049,9 @@
       if(!stillActive())return;
       // Live must NOT hide time. getDuration() on a live YouTube player can
       // be a sliding DVR window, so don't mislabel it as total stream length.
-      sheet._hmtcLiveEdgeGap=v?.live===true?v.liveEdgeGapSeconds:null;
       field('positionLabel','播放时间');
       field('position',hudTimeWithLiveGap(playbackTimeText(v),v));
       renderMediaKind(sheet,v);
-      if(v?.live===true&&Number.isFinite(v.liveEdgeGapSeconds)){
-        renderLatency(sheet,{liveEdgeGapSeconds:v.liveEdgeGapSeconds});
-      }
     }).catch(error=>{
       if(stillActive())field('position','暂时无法读取');
     });

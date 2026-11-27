@@ -1058,13 +1058,12 @@ test('normal desktop right-click inside panel closes without reaching video open
   handler(contextEvent(0,0,{ctrlKey:true}));assert.equal(closed,1);
   touch=true;handler(contextEvent());assert.equal(closed,1);
 });
-test('sheet renders a single current resolution and explicit missing-latency reason',()=>{
+test('sheet renders a single current resolution and updates media kind',()=>{
   const fields={},ui=statusPanel();const ctx=vm.createContext({active:null,sheet:ui.panel,field:(k,v)=>fields[k]=v,Date});
   vm.runInContext(metricHelpers+stateHelpers+section('  let lastHolodexSpeed=null;','  function updateSheetRate(data){'),ctx);
-  ctx.renderYouTubeStats({live:true,resolution:'1280x720@60 / 1280x720@60',liveLatencySeconds:null,latencyReason:'未提供'});
-  assert.equal(fields.resolution,'1280×720@60');assert.equal(ui.value.textContent,'暂未提供');
-  ctx.renderYouTubeStats({live:true,liveLatencySeconds:1.25});assert.equal(ui.value.textContent,'1.25 s');
-  ctx.renderYouTubeStats({live:false,liveLatencySeconds:1.25});assert.equal(ui.metric.hidden,true);
+  ctx.renderYouTubeStats({live:true,resolution:'1280x720@60 / 1280x720@60'});
+  assert.equal(fields.resolution,'1280×720@60');assert.equal(ui.badge.textContent,'直播');
+  ctx.renderYouTubeStats({live:false,resolution:'1920x1080@60'});assert.equal(ui.badge.textContent,'录像');
 });
 
 test('archived live streams are recordings even when isLiveContent remains true',()=>{
@@ -1128,19 +1127,17 @@ test('latency diagnostics distinguish absent APIs, ambiguous units, recordings a
   ctx=frameStatsContext({},null);assert.equal(ctx.readStats('past',true).latencyDiagnostics.reasonCode,'not-live');
   assert.equal(ctx.readStats(undefined,true).latencyDiagnostics.reasonCode,'media-type-unknown');
 });
-test('v0.6.46 red LIVE badge is the only Holodex jump action and stays in latency row',()=>{
-  const template=section('  function makeSheet(){','  function closeSheet(');
-  const status=template.indexOf('<div class="hmtc-live-status"');
-  const badge=template.indexOf('class="hmtc-media-kind hmtc-live-jump"');
-  const control=template.indexOf('<div class="hmtc-play-controls">');
-  assert.ok(status>=0&&badge>status&&control>badge,'LIVE control must be in status row');
-  assert.equal((template.match(/data-action="goLive"/g)||[]).length,1);
-  assert.ok(template.indexOf('data-action="goLive"')<template.indexOf('<div class="hmtc-play-controls">'));
-  assert.doesNotMatch(template,/hmtc-go-live|追到最新直播<\/button>/);
-  assert.match(template,/aria-label="尚未确认直播状态，不能追新" disabled/);
-  assert.match(source,/#hmtc-sheet \.hmtc-live-status button\.hmtc-live-jump\{/);
-  assert.match(source,/min-height:40px!important;min-width:74px!important/);
-  assert.match(source,/font:800 17px\/1\.18 system-ui/);
+test('red LIVE badge is the single jump action in header on both Holodex and YouTube panels',()=>{
+  for(const template of [section('  function makeSheet(){','  function closeSheet('),section('    function makePanel(){','    function open(')]){
+    const head=template.indexOf('class="head"');
+    const badge=template.indexOf('class="hmtc-media-kind hmtc-live-jump"');
+    const grid=template.indexOf('<div class="grid">');
+    assert.ok(head>=0&&badge>head&&grid>badge,'LIVE control must be in header before grid');
+    assert.equal((template.match(/data-action="goLive"/g)||[]).length,1);
+    assert.doesNotMatch(template,/hmtc-go-live|追到最新直播<\/button>/);
+    assert.match(template,/aria-label="尚未确认直播状态，不能追新" disabled/);
+  }
+  assert.match(source,/:is\(#hmtc-sheet,#hmtc-yt-panel\) \.head button\.hmtc-live-jump\{/);
   assert.doesNotMatch(source,/#hmtc-sheet button\.hmtc-go-live/);
 });
 test('LIVE red badge is clickable only on confirmed live streams, not VOD or unknown',()=>{
@@ -1269,9 +1266,8 @@ test('status row separates live latency from title, disappears on recordings and
   ctx.renderMediaKind(ui.panel,{live:null});assert.equal(ui.metric.hidden,false);assert.equal(ui.value.textContent,'识别中');
   assert.equal(ui.label.textContent,'视频状态');assert.equal(ui.time.textContent,'播放时间');
   for(const fragment of [section('    function makePanel(){','    function open('),section('  function makeSheet(){','  function closeSheet(')]){
-    // Each title header ends before the media badge; a status badge cannot steal its width.
     if(!fragment)continue;
-    assert.ok(fragment.indexOf('aria-label="关闭')<fragment.indexOf('data-hmtc-media-kind'));
+    assert.ok(fragment.indexOf('data-hmtc-media-kind')<fragment.indexOf('aria-label="关闭'));
   }
 });
 
@@ -1280,8 +1276,7 @@ test('watch page latency reader accepts the real payload, handles failing APIs a
   const p={getLiveLatency(){throw Error('unavailable');},getStatsForNerds:()=>({live_latency_secs:'0.00s'})};
   assert.equal(ctx.readPlayerLatency(p).liveLatencySeconds,0);
   assert.equal(ctx.readPlayerLatency({getStatsForNerds:()=>({live_latency_secs:null})}).liveLatencySeconds,null);
-  assert.ok(source.includes('const latency=readPlayerLatency(p());'))
-  assert.ok(source.includes('latency.liveLatencySeconds=net.liveLatencySeconds;'));
+  assert.ok(source.includes("text('time',hudTimeWithLiveGap(currentClock.time,currentClock.state));"));
 });
 
 // Minimal DOM movement model: verifies node identity and restoration, while
@@ -1297,14 +1292,12 @@ function compactPanelFixture(){
     querySelectorAll(){return [];}
   }
   const panel=new Node(),head=new Node(),grid=new Node(),ui=statusPanel();
-  const items={latency:new Node(),speed:new Node(),time:new Node(),resolution:new Node(),buffer:new Node()};
-  items.latency.dataset.kind='live';
-  for(const node of [head,items.latency,items.speed,grid])panel.appendChild(node);
+  const items={speed:new Node(),time:new Node(),resolution:new Node(),buffer:new Node()};
+  for(const node of [head,items.speed,grid])panel.appendChild(node);
   for(const node of [items.time,items.buffer,items.resolution])grid.appendChild(node);
   const values={speed:items.speed,position:items.time,resolution:items.resolution,health:items.buffer};
   panel.querySelector=selector=>{
     if(selector==='.head')return head;
-    if(selector==='[data-hmtc-latency-metric]')return items.latency;
     for(const [field,node] of Object.entries(values))if(selector.includes('[data-field="'+field+'"]'))return {closest:()=>node};
     return ui.panel.querySelector(selector);
   };
@@ -1314,22 +1307,17 @@ function compactContext(fixture){
   const ctx=vm.createContext({document:fixture.document});
   vm.runInContext(section('  function prepareDesktopMetrics(','  function desktopPanelReflow(')+stateHelpers,ctx);return ctx;
 }
-test('desktop compaction reuses readings, reflows recordings with no empty row and survives repeated updates',()=>{
+test('desktop compaction reuses readings in a 2x2 grid and survives repeated updates',()=>{
   const f=compactPanelFixture(),ctx=compactContext(f);ctx.prepareDesktopMetrics(f.panel,true);
-  const c=f.panel._hmtcCompact;assert.ok(c);assert.equal(c.rows[0].children[0],f.items.speed);
-  assert.deepEqual(c.rows[0].children,[f.items.speed,f.items.latency]);
-  assert.deepEqual(c.rows[1].children,[f.items.time,f.items.buffer]);
-  assert.deepEqual(c.rows[2].children,[f.items.resolution]);
-  ctx.renderMediaKind(f.panel,{live:false});assert.equal(f.items.latency.hidden,true);
-  assert.deepEqual(c.rows[0].children,[f.items.speed,f.items.buffer]);
-  assert.deepEqual(c.rows[1].children,[f.items.time]);assert.deepEqual(c.rows[2].children,[f.items.resolution]);
-  assert.equal(f.ui.time.textContent,'录像时间');
-  ctx.renderMediaKind(f.panel,{live:null});assert.equal(c.rows[2].hidden,false);assert.equal(f.ui.label.textContent,'状态');
-  assert.equal(f.ui.value.textContent,'待确认');assert.equal(f.ui.badge.hidden,true);
-  ctx.renderMediaKind(f.panel,{live:true});ctx.renderLatency(f.panel,{liveLatencySeconds:0});
-  assert.equal(f.ui.label.textContent,'延迟');assert.equal(f.ui.value.textContent,'0.00 s');
+  const c=f.panel._hmtcCompact;assert.ok(c);assert.equal(c.rows.length,2);
+  ctx.syncDesktopMetrics(f.panel);
+  assert.deepEqual(c.rows[0].children,[f.items.time,f.items.resolution]);
+  assert.deepEqual(c.rows[1].children,[f.items.speed,f.items.buffer]);
+  ctx.renderMediaKind(f.panel,{live:false});assert.equal(f.ui.time.textContent,'录像时间');
+  ctx.renderMediaKind(f.panel,{live:null});assert.equal(f.ui.badge.hidden,true);
+  ctx.renderMediaKind(f.panel,{live:true});assert.equal(f.ui.badge.hidden,false);
   ctx.prepareDesktopMetrics(f.panel,true);assert.equal(f.panel._hmtcCompact,c);
-  assert.equal(c.rows.flatMap(r=>r.children).length,5);
+  assert.equal(c.rows.flatMap(r=>r.children).length,4);
 });
 test('returning to touch restores original DOM order and mobile labels without duplicating or replacing readings',()=>{
   const f=compactPanelFixture(),ctx=compactContext(f),original=f.panel.children.slice(),grid=f.grid.children.slice();
