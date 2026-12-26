@@ -1522,7 +1522,29 @@ test('watch collector handles opacity:0 panels, multi-panel DOM, getVideoStats a
   vm.runInContext(section('  function youtubeWatchBandwidth(',
     '  // HTMLMediaElement.duration')+'\nvar collector=youtubeWatchBandwidth(pageDoc,()=>player);',ctx3);
   assert.equal(ctx3.collector.read().bandwidthKbps,8500);
-  assert.ok(source.includes("location.hostname==='m.youtube.com'"));
+  assert.ok(source.includes("const allowSilentBandwidth=()=>touchZonesAllowed()||"));
+  assert.ok(source.includes("const bandwidth=youtubeWatchBandwidth(page.document,p,allowSilentBandwidth);"));
+  assert.ok(source.includes("if(!allowSilentBandwidth())bandwidth.stop();"));
+
+  // wrappedJSObject unwrapping and diagTag checks
+  let wrappedShows=0;
+  const wrappedPlayer={
+    wrappedJSObject:{
+      showVideoInfo(){wrappedShows++;},
+      getStatsForNerds:()=>({bandwidth_kbps:14500})
+    }
+  };
+  const ctx4=vm.createContext({pageDoc:{querySelectorAll:()=>[],querySelector:()=>null,getElementById:()=>({}),documentElement:{classList:{toggle(){}}}},player:wrappedPlayer,touchZonesAllowed:()=>true,Set});
+  vm.runInContext(section('  function youtubeWatchBandwidth(',
+    '  // HTMLMediaElement.duration')+'\nvar collector=youtubeWatchBandwidth(pageDoc,()=>player);',ctx4);
+  assert.equal(ctx4.collector.start().hidden,true);
+  assert.equal(wrappedShows,1);
+  assert.equal(ctx4.collector.read().bandwidthKbps,14500);
+
+  const ctx5=vm.createContext({pageDoc:{querySelectorAll:()=>[],querySelector:()=>null,getElementById:()=>null,documentElement:{classList:{toggle(){}}}},player:{},touchZonesAllowed:()=>true,Set});
+  vm.runInContext(section('  function youtubeWatchBandwidth(',
+    '  // HTMLMediaElement.duration')+'\nvar collector=youtubeWatchBandwidth(pageDoc,()=>player);',ctx5);
+  assert.equal(ctx5.collector.read().diagTag,'no-api');
 });
 
 

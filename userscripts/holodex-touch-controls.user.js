@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Holodex Touch Controls（手势音量、播放统计与智能自动播放）
 // @namespace    https://github.com/lyl7410/Holodex-HyperChat-Cleaner
-// @version      0.6.65
-// @description  修复部分手机 YouTube 界面无法显示实时直播连接速度（放宽移动端静默采样判定、兼容更多播放器接口与面板可见性/格式）。
+// @version      0.6.66
+// @description  修复 v0.6.65 漏合入移动端静默采样判定导致的 Vivaldi/m.youtube.com 连接速度显示 —，兼容 wrappedJSObject 并在面板无速度时显示简短原因。
 // @match        https://holodex.net/*
 // @match        https://www.holodex.net/*
 // @match        https://www.youtube.com/embed/*
@@ -964,10 +964,12 @@
       ' .ytp-stats-for-nerds, [class*="video-info-panel"]';
     const monitor={player:null,forced:false,active:false,lastArm:0,
       lastSample:null};
+    const unwrapPlayer=p=>{try{return p?.wrappedJSObject||p;}catch{return p;}};
     const playerInfoVisible=p=>{
+      const raw=unwrapPlayer(p);
       try{
-        return typeof p?.isVideoInfoVisible==='function'?
-          !!p.isVideoInfoVisible():null;
+        return typeof raw?.isVideoInfoVisible==='function'?
+          !!raw.isVideoInfoVisible():null;
       }catch{return null;}
     };
     const queryPanels=p=>{
@@ -1008,7 +1010,7 @@
       pageDoc.documentElement.classList.toggle(CLASS,!!enabled);
     };
     function stop(){
-      const original=monitor.player;
+      const original=unwrapPlayer(monitor.player);
       if(monitor.forced&&original&&
          typeof original.hideVideoInfo==='function'){
         // We enabled the original stats panel; put it back the way it was.
@@ -1026,7 +1028,7 @@
         else css(false);
         return {started:false,hidden:false,passive:true};
       }
-      const p=getPlayer();
+      const p=getPlayer(),api=unwrapPlayer(p);
       if(monitor.player&&monitor.player!==p)stop();
       if(!p)return {started:false,reason:'播放器尚未就绪'};
       if(!monitor.active){
@@ -1036,7 +1038,7 @@
       }
       // In mobile YouTube, isVideoInfoVisible() may be absent even when
       // native showVideoInfo() works and the original stats DOM exists.
-      const apiVisibility=playerInfoVisible(p);
+      const apiVisibility=playerInfoVisible(api);
       const panelEls=queryPanels(p);
       // A pre-rendered panel can keep layout rects while hidden via
       // visibility/display/opacity. Rects alone would wrongly report "visible",
@@ -1046,7 +1048,7 @@
       // Real DOM evidence wins: a panel the user can actually see is read
       // passively and never hidden, whatever the visibility API claims.
       const visible=trulyVisible||apiVisibility===true;
-      if(!visible&&typeof p.showVideoInfo!=='function')
+      if(!visible&&typeof api.showVideoInfo!=='function')
         return {started:false,reason:'播放器未开放原生统计显示接口'};
       if(!visible&&!monitor.forced){
         // The user may already have hidden their own native stats since the
@@ -1057,7 +1059,7 @@
         monitor.lastArm=now;
         css(true);
         try{
-          p.showVideoInfo();
+          api.showVideoInfo();
           monitor.forced=true;
         }catch(error){
           css(false);
@@ -1068,10 +1070,10 @@
         if(now-monitor.lastArm>=2000){
           monitor.lastArm=now;
           css(true);
-          try{p.showVideoInfo();}catch{}
+          try{api.showVideoInfo();}catch{}
         }
       }else if(visible&&!monitor.forced&&!trulyVisible&&
-        typeof p.showVideoInfo==='function'){
+        typeof api.showVideoInfo==='function'){
         // The visibility API claims stats are on, but no readable panel
         // exists and no real sample arrived recently. Verify silently
         // instead of reporting "—" forever. Once data flows, lastSample
@@ -1081,7 +1083,7 @@
         if(noSample&&(!monitor.lastArm||now-monitor.lastArm>=2000)){
           monitor.lastArm=now;
           css(true);
-          try{p.showVideoInfo();monitor.forced=true;}catch{}
+          try{api.showVideoInfo();monitor.forced=true;}catch{}
         }
       }
       return {started:visible||monitor.forced,hidden:monitor.forced};
@@ -1169,10 +1171,10 @@
         speed:null,source};
     }
     function read(){
-      const p=getPlayer();
-      if(!p)return {available:false,bandwidthKbps:null,reason:'播放器尚未就绪'};
+      const p=getPlayer(),api=unwrapPlayer(p);
+      if(!p)return {available:false,bandwidthKbps:null,reason:'播放器尚未就绪',diagTag:'no-player'};
       if(monitor.player&&monitor.player!==p)stop();
-      let bandwidthKbps=null,source='';
+      let bandwidthKbps=null,source='',methodCount=0;
       for(const [method,args] of [
         ['getStatsForNerdsData',[]],
         ['getStatsForNerds',[]],
@@ -1180,9 +1182,10 @@
         ['getDebugText',[]],
         ['getVideoStats',[]]
       ]){
-        if(typeof p[method]!=='function')continue;
+        if(typeof api[method]!=='function')continue;
+        methodCount++;
         try{
-          const raw=p[method](...args),sample=parse(raw);
+          const raw=api[method](...args),sample=parse(raw);
           if(sample.bandwidthKbps!=null){
             bandwidthKbps=sample.bandwidthKbps;
             source=method;break;
@@ -1194,7 +1197,7 @@
       // or while the user is visibly showing YouTube's own statistics.
       const panelEls=queryPanels(p);
       const nativeVisible=panelEls.some(panelTrulyVisible);
-      if(monitor.active||playerInfoVisible(p)===true||nativeVisible){
+      if(monitor.active||playerInfoVisible(api)===true||nativeVisible){
         for(const panel of panelEls){
           const result=parse(panel.textContent||'');
           if(result.bandwidthKbps!=null){
@@ -1207,7 +1210,7 @@
       // just sampled. Preserve the last VERIFIED reading for <= 6 seconds,
       // clearly mark it as historical, and never reuse it for another video.
       let videoId=null;
-      try{videoId=p.getVideoData?.()?.video_id||null;}catch{}
+      try{videoId=api.getVideoData?.()?.video_id||null;}catch{}
       const now=Date.now();
       if(bandwidthKbps!=null){
         monitor.lastSample={bandwidthKbps,source,at:now,player:p,videoId};
@@ -1225,17 +1228,24 @@
         }
         monitor.lastSample=null;
       }
+      const hasShow=typeof api.showVideoInfo==='function';
+      const diagTag=bandwidthKbps!=null?'':
+        !allowSilent()?'passive':
+        !methodCount&&!hasShow?'no-api':
+        panelEls.length?'panel('+panelEls.length+')无匹配':
+        monitor.active?'等待面板':'未启动';
       return {available:bandwidthKbps!=null,bandwidthKbps,source,
         monitoring:monitor.active,hidden:monitor.forced,stale:false,
         reason:bandwidthKbps==null?
           'YouTube 当前尚未提供实时 Connection Speed 数值':'',
+        diagTag,
         sampledAt:now};
     }
     function diagnose(){
-      const p=getPlayer();
+      const p=getPlayer(),api=unwrapPlayer(p);
       const methods=['getStatsForNerds','getStatsForNerdsData',
         'getDebugText','getVideoStats','showVideoInfo','isVideoInfoVisible']
-        .filter(name=>typeof p?.[name]==='function');
+        .filter(name=>typeof api?.[name]==='function');
       const panels=queryPanels(p);
       return {
         playerReady:!!p,
@@ -1244,7 +1254,7 @@
         nativePanelFound:panels.length>0,
         panelCount:panels.length,
         trulyVisiblePanel:panels.some(panelTrulyVisible),
-        visibility:playerInfoVisible(p),
+        visibility:playerInfoVisible(api),
         monitoring:monitor.active,
         ...read()
       };
@@ -1454,7 +1464,10 @@
       })||visible[0]||primary||null;
     };
     const controls=youtubePlaybackTools(page.document,p);
-    const bandwidth=youtubeWatchBandwidth(page.document,p);
+    const allowSilentBandwidth=()=>touchZonesAllowed()||
+      location.hostname==='m.youtube.com'||
+      (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent||'')&&!mouseInputSeen);
+    const bandwidth=youtubeWatchBandwidth(page.document,p,allowSilentBandwidth);
     const watchLive=()=>youtubeWatchLiveState(page.document,p,
       controls.video,page);
     const enabledKey='hmtc_youtube_edges_v1';
@@ -1535,6 +1548,8 @@
       '#hmtc-yt-panel .hmtc-yt-quality-tip{font-size:11px;line-height:1.35;',
       'margin:4px 0 0;color:#b8d5df;overflow-wrap:anywhere}',
       '#hmtc-yt-panel .hmtc-yt-quality-tip[hidden]{display:none!important}',
+      '#hmtc-yt-panel .hmtc-yt-speed-diag{font-size:10px;line-height:1.25;margin-top:2px;color:#f2ca7a}',
+      '#hmtc-yt-panel .hmtc-yt-speed-diag[hidden]{display:none!important}',
       '#hmtc-yt-panel .actions{display:flex;gap:6px;margin:7px 0}',
       '#hmtc-yt-panel .actions button{flex:1}',
       '#hmtc-yt-panel .hint{font-size:11px;color:#bdd0db;margin-top:6px}',
@@ -1859,6 +1874,11 @@
       if(speedValue)speedValue.title=net.available?
         (net.stale?'最近一次真实连接速度（非实时）':'实时连接速度')+
         ' · YouTube '+net.source:net.reason;
+      const speedDiag=sheet.querySelector('[data-id="speedDiag"]');
+      if(speedDiag){
+        speedDiag.hidden=!!net.available||!net.diagTag;
+        speedDiag.textContent=net.available?'':(net.diagTag||'');
+      }
       let buffer=NaN;
       try{
         const time=Number(v.currentTime),ranges=v.buffered;
@@ -2062,7 +2082,7 @@
         '<div class="metric hmtc-yt-time-metric"><label data-id="timeLabel" data-hmtc-time-label>播放时间</label>',
         '<b data-id="time" aria-live="off">—</b></div>',
         '<div class="metric"><label>分辨率</label><b data-id="resolution">—</b></div>',
-        '<div class="metric"><label>连接速度</label><b data-id="speed">—</b></div>',
+        '<div class="metric"><label>连接速度</label><b data-id="speed">—</b><div class="hmtc-yt-speed-diag" data-id="speedDiag" hidden></div></div>',
         '<div class="metric"><label>缓冲</label><b data-id="buffer">—</b></div></div>',
         '<div class="row"><label>播放速度</label></div>',
         '<div class="hmtc-yt-rates" role="group" aria-label="常用播放倍速">',

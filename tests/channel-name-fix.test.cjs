@@ -324,6 +324,10 @@ test('imageUrl and parseWatch/parseChannel handle protocol-relative URLs and fal
     ctx.imageUrl('//yt3.ggpht.com/abc=s88-c-k-c0x00ffffff-no-rj'),
     'https://yt3.ggpht.com/abc=s88-c-k-c0x00ffffff-no-rj'
   );
+  assert.equal(
+    ctx.imageUrl('https://lh3.googleusercontent.com/avatar=s88'),
+    'https://lh3.googleusercontent.com/avatar=s88'
+  );
   const watchHtml='{"videoDetails":{"videoId":"'+LIVE+'","title":"Stream","author":"Owner","channelId":"'+CHANNEL+'"}},'+
     '"slimOwnerRenderer":{"thumbnail":{"thumbnails":[{"url":"//yt3.ggpht.com/owner=s88"}]}}';
   const parsedWatch=ctx.parseWatch(watchHtml,LIVE);

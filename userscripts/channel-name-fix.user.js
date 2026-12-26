@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Holodex Channel Name Fix
 // @namespace    https://github.com/lyl7410/Holodex-HyperChat-Cleaner
-// @version      2.6.7
-// @description  安全补全 Holodex 频道资料与头像（修复媒体控制面板未收录主播头像缺失问题），保留视频对象及聊天切换状态。
+// @version      2.6.8
+// @description  安全补全 Holodex 频道资料与头像（兼容 lh3 头像域名与 .v-avatar 行容器，增强缓存菜单诊断），保留视频对象及聊天切换状态。
 // @match        https://holodex.net/*
 // @match        https://www.holodex.net/*
 // @run-at       document-idle
@@ -20,7 +20,7 @@
 (() => {
     'use strict';
 
-    const V = '2.6.7';
+    const V = '2.6.8';
     const VIDEO = /^[\w-]{11}$/;
     const CHANNEL = /^UC[\w-]{22}$/;
     const KEY = 'hcnf_video_metadata_v25';
@@ -52,7 +52,7 @@
             const normalized = raw.replace(/&amp;/g, '&').trim();
             const u = new URL(normalized.startsWith('//') ? 'https:' + normalized : normalized);
             return u.protocol === 'https:' &&
-                ['yt3.googleusercontent.com','yt3.ggpht.com','yt3.google.com'].includes(u.hostname)
+                ['yt3.googleusercontent.com','yt3.ggpht.com','yt3.google.com','lh3.googleusercontent.com'].includes(u.hostname)
                 ? u.href : null;
         } catch { return null; }
     }
@@ -425,7 +425,7 @@
         '.layout-preview .hcnf-avatar{position:absolute;top:50%;left:50%;' +
         'transform:translate(-50%,-50%);width:40px;height:40px;z-index:4;' +
         'border-radius:50%;object-fit:cover;pointer-events:none}' +
-        '.media-controls-list .v-list-item__avatar{position:relative}' +
+        '.media-controls-list .v-list-item__avatar,.media-controls-list .v-avatar{position:relative}' +
         '.media-controls-list .hcnf-avatar{position:absolute;inset:0;width:100%;' +
         'height:100%;z-index:4;border-radius:50%;object-fit:cover;pointer-events:none}' +
         '.hcnf-avatar:not(.loaded){visibility:hidden}'
@@ -527,7 +527,8 @@
         }
     }
     function rowIdentity(row) {
-        const avatarWrap = row.querySelector?.('.v-list-item__avatar');
+        const avatarWrap = row.querySelector?.('.v-list-item__avatar') ||
+            row.querySelector?.('.v-avatar');
         let channelId = null, videoId = null;
         if (avatarWrap) {
             const cVue = findVue(avatarWrap, 'ChannelImg');
@@ -570,11 +571,11 @@
             const videos = rawCells.map(c => c?.video).filter(v => isVideo(v?.id));
             const rows = [...(list.querySelectorAll?.('.v-list-item') || list.children || [])]
                 .filter(row => row.classList?.contains('v-list-item') &&
-                    row.querySelector('.v-list-item__avatar'));
+                    (row.querySelector('.v-list-item__avatar') || row.querySelector('.v-avatar')));
             if (!rows.length) continue;
             const canUseIndex = videos.length > 0 && videos.length === rows.length;
             rows.forEach((row, i) => {
-                const avatarWrap = row.querySelector('.v-list-item__avatar');
+                const avatarWrap = row.querySelector('.v-list-item__avatar') || row.querySelector('.v-avatar');
                 const titleEl = row.querySelector('.v-list-item__title');
                 const titleText = titleEl?.textContent?.trim() || '';
                 const identity = rowIdentity(row);
@@ -827,9 +828,32 @@
     }
 
     GM_registerMenuCommand('📊 查看频道资料缓存',()=>{
-        alert('Holodex Channel Name Fix '+V+'\n视频：'+Object.keys(videoCache).length+
-            '\n频道：'+Object.keys(channelCache).length+
-            '\n头像：'+Object.keys(avatarByChannel).length);
+        const s=store();
+        const lines=[
+            'Holodex Channel Name Fix '+V,
+            '缓存：视频 '+Object.keys(videoCache).length+' / 频道 '+Object.keys(channelCache).length+' / 头像 '+Object.keys(avatarByChannel).length
+        ];
+        if (s) {
+            const videos=Object.values(s.state.multiview.layoutContent||{})
+                .filter(c=>c?.type==='video'&&isVideo(c.video?.id)).map(c=>c.video);
+            lines.push('\n当前视频（'+videos.length+'）：');
+            for (const v of videos.slice(0,8)) {
+                const av=avatarFor(v),st=av?(avatarAssets.get(av)?.state||'unloaded'):'none';
+                const ch=v.channel?.id||videoCache[v.id]?.channelId||'无ch';
+                lines.push(v.id+' | '+String(ch).slice(0,10)+' | av='+(av?'Y':'N')+'('+st+')');
+            }
+        }
+        const lists=[...doc.querySelectorAll('.media-controls-list')];
+        lines.push('\n媒体面板（'+lists.length+'）：');
+        for (const list of lists) {
+            const vm=findVue(list,'MediaControls');
+            const items=[...list.querySelectorAll('.v-list-item')].length;
+            const avWraps=[...list.querySelectorAll('.v-list-item__avatar,.v-avatar')].length;
+            const mounted=[...list.querySelectorAll('img.hcnf-avatar')].length;
+            const cells=(vm?.cells||vm?.$parent?.$refs?.videoCell||[]).length;
+            lines.push('vis='+list.getClientRects().length+' items='+items+' av='+avWraps+' vmCells='+cells+' mounted='+mounted);
+        }
+        alert(lines.join('\n'));
     });
     GM_registerMenuCommand('🔄 重新获取当前视频资料',()=>{
         const s=store();
