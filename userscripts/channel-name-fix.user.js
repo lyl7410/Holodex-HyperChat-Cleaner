@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Holodex Channel Name Fix
 // @namespace    https://github.com/lyl7410/Holodex-HyperChat-Cleaner
-// @version      2.6.8
-// @description  安全补全 Holodex 频道资料与头像（兼容 lh3 头像域名与 .v-avatar 行容器，增强缓存菜单诊断），保留视频对象及聊天切换状态。
+// @version      2.6.9
+// @description  安全补全 Holodex 频道资料与头像（补充 youtube.com/m.youtube.com 连接权限与回退、缩短失败重试点并记录请求状态诊断）。
 // @match        https://holodex.net/*
 // @match        https://www.holodex.net/*
 // @run-at       document-idle
@@ -13,6 +13,9 @@
 // @grant        GM_registerMenuCommand
 // @grant        unsafeWindow
 // @connect      www.youtube.com
+// @connect      youtube.com
+// @connect      m.youtube.com
+// @connect      holodex.net
 // @updateURL    https://raw.githubusercontent.com/lyl7410/Holodex-HyperChat-Cleaner/main/userscripts/channel-name-fix.user.js
 // @downloadURL  https://raw.githubusercontent.com/lyl7410/Holodex-HyperChat-Cleaner/main/userscripts/channel-name-fix.user.js
 // ==/UserScript==
@@ -20,7 +23,7 @@
 (() => {
     'use strict';
 
-    const V = '2.6.8';
+    const V = '2.6.9';
     const VIDEO = /^[\w-]{11}$/;
     const CHANNEL = /^UC[\w-]{22}$/;
     const KEY = 'hcnf_video_metadata_v25';
@@ -174,12 +177,55 @@
         }
         return result;
     }
+    const lastFetchLog = [];
+    function noteFetch(url, status, extra = '') {
+        let label = 'req';
+        try {
+            const u = new URL(url, location.href);
+            const path = u.pathname.includes('/oembed') ? 'oembed' :
+                u.pathname.includes('/api/v2/channels/') ? 'hd-ch' :
+                u.pathname.includes('/channel/') ? 'ch' :
+                u.pathname.includes('/watch') ? 'watch' : 'other';
+            label = u.hostname.replace(/^www\./, '').split('.')[0] + ':' + path;
+        } catch {}
+        lastFetchLog.push(label + '=' + status + (extra ? '(' + extra + ')' : ''));
+        if (lastFetchLog.length > 6) lastFetchLog.shift();
+    }
     function fetchText(url) {
-        return new Promise(resolve => GM_xmlhttpRequest({
-            method:'GET',url,timeout:11000,
-            onload:r=>resolve(r.status === 200 ? r.responseText : null),
-            onerror:()=>resolve(null),ontimeout:()=>resolve(null)
-        }));
+        return new Promise(resolve => {
+            const finish = (text, status, extra) => {
+                noteFetch(url, status, extra);
+                resolve(text);
+            };
+            const tryOembedFetch = () => {
+                if (!url.includes('/oembed') || typeof fetch !== 'function') {
+                    finish(null, 'err');
+                    return;
+                }
+                fetch(url).then(res => res.ok ? res.text().then(t => finish(t, 'fetch:' + res.status, 'len=' + t.length)) :
+                    finish(null, 'fetch:' + res.status)).catch(() => finish(null, 'err'));
+            };
+            if (typeof GM_xmlhttpRequest !== 'function') {
+                tryOembedFetch();
+                return;
+            }
+            try {
+                GM_xmlhttpRequest({
+                    method:'GET',url,timeout:15000,
+                    onload:r=>{
+                        const ok = r.status >= 200 && r.status < 300;
+                        const text = ok ? (r.responseText || '') : '';
+                        const consent = ok && /consent\.youtube\.com|Before you continue to YouTube/i.test(text);
+                        if (ok && text) finish(text, r.status, consent ? 'consent' : 'len=' + text.length);
+                        else finish(null, r.status, text ? 'empty' : '');
+                    },
+                    onerror:()=>tryOembedFetch(),
+                    ontimeout:()=>finish(null, 'timeout')
+                });
+            } catch {
+                tryOembedFetch();
+            }
+        });
     }
     function rememberAvatar(channelId, url, updated = Date.now()) {
         const avatar = imageUrl(url);
@@ -221,19 +267,46 @@
         }
         return null;
     }
+    async function readHolodexChannel(channelId) {
+        if (!isChannel(channelId) || typeof fetch !== 'function') return null;
+        try {
+            const res = await fetch('/api/v2/channels/' + encodeURIComponent(channelId));
+            noteFetch('https://holodex.net/api/v2/channels/' + channelId, res.status);
+            if (!res.ok) return null;
+            const data = await res.json();
+            const avatar = imageUrl(data?.photo);
+            return avatar ? { channelId, name: validName(data?.name) ? data.name.trim() : undefined, avatar } : null;
+        } catch {
+            noteFetch('https://holodex.net/api/v2/channels/' + channelId, 'err');
+            return null;
+        }
+    }
     function readChannel(url) {
         if (!url) return Promise.resolve({});
         if (channelCache[url]?.avatar && Date.now() - channelCache[url].updated < CACHE_AGE)
             return Promise.resolve(channelCache[url]);
         if (channelPending.has(url)) return channelPending.get(url);
-        const task = fetchText(url).then(html => {
-            if (!html) return {};
-            const parsed = parseChannel(html);
+        const task = (async () => {
             const urlChannel = url.match(/\/channel\/(UC[\w-]{22})/)?.[1];
-            if (!isChannel(parsed.channelId) && isChannel(urlChannel)) parsed.channelId = urlChannel;
-            if (parsed.avatar || parsed.channelId) saveChannel(url,parsed);
-            return parsed;
-        }).finally(()=>channelPending.delete(url));
+            if (isChannel(urlChannel)) {
+                const hd = await readHolodexChannel(urlChannel);
+                if (hd?.avatar) { saveChannel(url, hd); return hd; }
+            }
+            const urls = [url];
+            if (url.startsWith('https://www.youtube.com/'))
+                urls.push(url.replace('https://www.youtube.com/', 'https://m.youtube.com/'));
+            let best = {};
+            for (const targetUrl of urls) {
+                const html = await fetchText(targetUrl);
+                if (!html) continue;
+                const parsed = parseChannel(html);
+                if (!isChannel(parsed.channelId) && isChannel(urlChannel)) parsed.channelId = urlChannel;
+                if (parsed.avatar || parsed.channelId) best = { ...best, ...parsed };
+                if (best.avatar && isChannel(best.channelId)) break;
+            }
+            if (best.avatar || best.channelId) saveChannel(url, best);
+            return best;
+        })().finally(()=>channelPending.delete(url));
         channelPending.set(url,task);
         return task;
     }
@@ -244,8 +317,14 @@
             video.title !== video?.channel?.name) out.title = video.title;
         if (!isChannel(out.channelId) && isChannel(video?.channel?.id))
             out.channelId = video.channel.id;
-        const watch = await fetchText('https://www.youtube.com/watch?v=' + id);
-        if (watch) Object.assign(out,parseWatch(watch,id));
+        for (const watchUrl of [
+            'https://www.youtube.com/watch?v=' + id,
+            'https://m.youtube.com/watch?v=' + id
+        ]) {
+            const watch = await fetchText(watchUrl);
+            if (watch) Object.assign(out, parseWatch(watch, id));
+            if (isChannel(out.channelId) && imageUrl(out.avatar)) break;
+        }
 
         if (!validTitle(out.title,id) || !validName(out.name) ||
             (!out.channelId && !out.avatar)) {
@@ -291,7 +370,8 @@
         const cached = videoCache[id];
         const complete = cached && validTitle(cached.title,id) &&
             validName(cached.name) && isChannel(cached.channelId) && imageUrl(cached.avatar);
-        if (cached && Date.now() - cached.updated < (complete ? CACHE_AGE : INCOMPLETE_AGE))
+        const hasAvatarOrChannel = cached && (imageUrl(cached.avatar) || isChannel(cached.channelId));
+        if (cached && Date.now() - cached.updated < (complete ? CACHE_AGE : (hasAvatarOrChannel ? INCOMPLETE_AGE : 120000)))
             return Promise.resolve(cached);
         if (pending.has(id)) return pending.get(id);
         if (failures.has(id) && Date.now() - failures.get(id) < 600000)
@@ -812,8 +892,9 @@
             }
             const complete=cached && validTitle(cached.title,id) &&
                 validName(cached.name) && isChannel(cached.channelId) && imageUrl(cached.avatar);
-            const fresh=cached && Date.now()-cached.updated <
-                (complete ? CACHE_AGE : INCOMPLETE_AGE);
+            const hasAvatarOrChannel=cached && (imageUrl(cached.avatar) || isChannel(cached.channelId));
+            const ttl=complete ? CACHE_AGE : (hasAvatarOrChannel ? INCOMPLETE_AGE : 120000);
+            const fresh=cached && Date.now()-cached.updated < ttl;
             if (fresh || pending.has(id) ||
                 (failures.has(id) && Date.now()-failures.get(id)<600000)) continue;
             requestVideo(id,v).then(data=>{
@@ -852,6 +933,9 @@
             const mounted=[...list.querySelectorAll('img.hcnf-avatar')].length;
             const cells=(vm?.cells||vm?.$parent?.$refs?.videoCell||[]).length;
             lines.push('vis='+list.getClientRects().length+' items='+items+' av='+avWraps+' vmCells='+cells+' mounted='+mounted);
+        }
+        if (lastFetchLog.length) {
+            lines.push('\n最近请求：\n'+lastFetchLog.join('\n'));
         }
         alert(lines.join('\n'));
     });
