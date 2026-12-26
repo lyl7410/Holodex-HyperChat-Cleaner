@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Holodex Touch Controls（手势音量、播放统计与智能自动播放）
 // @namespace    https://github.com/lyl7410/Holodex-HyperChat-Cleaner
-// @version      0.6.66
-// @description  修复 v0.6.65 漏合入移动端静默采样判定导致的 Vivaldi/m.youtube.com 连接速度显示 —，兼容 wrappedJSObject 并在面板无速度时显示简短原因。
+// @version      0.6.67
+// @description  修复部分手机浏览器（如 Vivaldi）误报指针类型或派发模拟鼠标 hover 导致边缘手势与轻点统计面板失效的问题，保持桌面与触控笔记本行为不变。
 // @match        https://holodex.net/*
 // @match        https://www.holodex.net/*
 // @match        https://www.youtube.com/embed/*
@@ -33,20 +33,43 @@
   // Broad transparent zones are safe only when no precise pointing device exists.
   // Do not infer input mode from maxTouchPoints: touch laptops also have a mouse.
   let mouseInputSeen=false;
+  function isMobileTouchDevice(){
+    return (typeof navigator!=='undefined'&&/Android|iPhone|iPad|iPod/i.test(navigator.userAgent||''))||
+      (typeof location!=='undefined'&&location.hostname==='m.youtube.com');
+  }
+  function syncMobileTouchClass(){
+    if(isMobileTouchDevice())document.documentElement?.classList?.add?.('hmtc-mobile-touch');
+    else document.documentElement?.classList?.remove?.('hmtc-mobile-touch');
+  }
+  syncMobileTouchClass();
   function touchZonesAllowed(){
+    if(isMobileTouchDevice())return !mouseInputSeen;
     return !mouseInputSeen&&matchMedia('(pointer:coarse)').matches&&
       !matchMedia('(any-pointer:fine)').matches;
   }
   // Some desktop browsers report coarse input despite a real mouse. Observe
   // pointer entry before the next button press, without cancelling any event.
+  // Mobile browsers can fire synthetic mouse pointerover events with no mouse;
+  // ignore those hover events on mobile UAs so touch zones stay responsive.
   function observeMouseInput(event){
     if(event.pointerType!=='mouse'||mouseInputSeen)return;
+    if(isMobileTouchDevice()&&event.type==='pointerover')return;
     mouseInputSeen=true;
-    document.documentElement.classList.add('hmtc-mouse-input');
+    document.documentElement?.classList?.add?.('hmtc-mouse-input');
     document.dispatchEvent(new Event('hmtc:input-policy-change'));
   }
+  function observeTouchRecovery(event){
+    if(event.pointerType!=='touch'||!isMobileTouchDevice()||!mouseInputSeen)return;
+    mouseInputSeen=false;
+    document.documentElement?.classList?.remove?.('hmtc-mouse-input');
+    document.dispatchEvent(new Event('hmtc:input-policy-change'));
+  }
+  function observePointerDown(event){
+    if(event.pointerType==='mouse')observeMouseInput(event);
+    else if(event.pointerType==='touch')observeTouchRecovery(event);
+  }
   document.addEventListener('pointerover',observeMouseInput,{capture:true,passive:true});
-  document.addEventListener('pointerdown',observeMouseInput,{capture:true,passive:true});
+  document.addEventListener('pointerdown',observePointerDown,{capture:true,passive:true});
   function watchTouchZonePolicy(refresh){
     document.addEventListener('hmtc:input-policy-change',refresh);
     for(const query of ['(pointer:coarse)','(any-pointer:fine)']){
@@ -678,7 +701,15 @@
   GM_addStyle([
     '@media (pointer:fine),(pointer:none),(any-pointer:fine){',
     '.hmtc-edge,.hmtc-yt-edge,#hmtc-backdrop,#hmtc-yt-backdrop{',
-    'display:none!important;pointer-events:none!important}}',
+    'display:none!important;pointer-events:none!important}',
+    'html.hmtc-mobile-touch:not(.hmtc-mouse-input) .hmtc-edge:not([hidden]),',
+    'html.hmtc-mobile-touch:not(.hmtc-mouse-input) .hmtc-yt-edge:not([hidden]):not([data-hmtc-hidden="1"]),',
+    'html.hmtc-mobile-touch:not(.hmtc-mouse-input) #hmtc-backdrop:not([hidden]),',
+    'html.hmtc-mobile-touch:not(.hmtc-mouse-input) #hmtc-yt-backdrop:not([hidden]){',
+    'display:block!important;pointer-events:auto!important}',
+    'html.hmtc-mobile-touch.hmtc-yt-quality-mode .hmtc-yt-edge,',
+    'html.hmtc-mobile-touch .mv-frame.hmtc-native-menu .hmtc-edge{',
+    'pointer-events:none!important}}',
     'html.hmtc-mouse-input .hmtc-edge,html.hmtc-mouse-input .hmtc-yt-edge,',
     'html.hmtc-mouse-input #hmtc-backdrop,html.hmtc-mouse-input #hmtc-yt-backdrop{',
     'display:none!important;pointer-events:none!important}',
@@ -2297,6 +2328,7 @@
       const intersects=rect&&rect.width>=80&&rect.height>=65&&
         rect.right>0&&rect.bottom>0&&rect.left<winWidth&&rect.top<winHeight;
       el.style.display=intersects?'block':'none';
+      if(el.dataset){if(intersects)delete el.dataset.hmtcHidden;else el.dataset.hmtcHidden='1';}
       if(!intersects)return;
       const w=Math.min(112,Math.max(20,rect.width*.36));
       // YouTube's native bottom bar (fullscreen, play/pause, seek bar) must
@@ -2305,7 +2337,7 @@
       // bar height when available, with a touch-sized minimum fallback.
       const bottomGuard=Math.max(minGuard,Math.ceil(controlsHeight)+8);
       const h=Math.min(rect.height*.78,rect.height*.89-bottomGuard);
-      if(h<24){el.style.display='none';return;}
+      if(h<24){el.style.display='none';if(el.dataset)el.dataset.hmtcHidden='1';return;}
       const leftPos=side==='left'?rect.left:rect.right-w;
       const x=Math.max(0,Math.min(winWidth,leftPos));
       const y=Math.max(0,Math.min(winHeight,rect.top+rect.height*.11));

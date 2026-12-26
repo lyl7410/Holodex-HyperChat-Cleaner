@@ -232,6 +232,29 @@ test('actual mouse entry overrides incorrect coarse reports without cancelling i
   assert.ok(classes.has('hmtc-mouse-input'));assert.equal(changes,1);
   listeners.get('pointerdown')({pointerType:'mouse'});assert.equal(changes,1);
 });
+test('mobile UA and m.youtube.com keep touch zones enabled despite fine-pointer or synthetic hover',()=>{
+  const env=mediaEnv(false,true),listeners=new Map(),classes=new Set();let changes=0;
+  env.navigator={userAgent:'Mozilla/5.0 (Linux; Android 14) Vivaldi/6.8 Mobile Safari/537.36'};
+  env.location={hostname:'m.youtube.com'};
+  env.document={addEventListener:(name,fn)=>listeners.set(name,fn),
+    dispatchEvent:e=>listeners.get(e.type)?.(e),
+    documentElement:{classList:{add:c=>classes.add(c),remove:c=>classes.delete(c)}}};
+  const ctx=vm.createContext(env);vm.runInContext(policy,ctx);
+  ctx.refresh=()=>changes++;vm.runInContext('watchTouchZonePolicy(refresh)',ctx);
+  assert.ok(classes.has('hmtc-mobile-touch'));
+  assert.equal(vm.runInContext('touchZonesAllowed()',ctx),true);
+  listeners.get('pointerover')({type:'pointerover',pointerType:'mouse'});
+  assert.equal(vm.runInContext('touchZonesAllowed()',ctx),true);
+  assert.equal(classes.has('hmtc-mouse-input'),false);
+  listeners.get('pointerdown')({type:'pointerdown',pointerType:'mouse'});
+  assert.equal(vm.runInContext('touchZonesAllowed()',ctx),false);
+  assert.equal(classes.has('hmtc-mouse-input'),true);
+  listeners.get('pointerdown')({type:'pointerdown',pointerType:'touch'});
+  assert.equal(vm.runInContext('touchZonesAllowed()',ctx),true);
+  assert.equal(classes.has('hmtc-mouse-input'),false);
+  assert.ok(changes>=2);
+  assert.match(source,/html\.hmtc-mobile-touch:not\(\.hmtc-mouse-input\) \.hmtc-yt-edge:not\(\[hidden\]\):not\(\[data-hmtc-hidden="1"\]\)/);
+});
 test('v0.6.41 removes legacy Holodex diagnostics but preserves autoplay troubleshooting',()=>{
   assert.doesNotMatch(source,/GM_registerMenuCommand\('诊断视频类型／时长／延迟'/);
   assert.doesNotMatch(source,/GM_registerMenuCommand\('诊断多视图右键面板'/);
