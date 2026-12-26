@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Holodex Touch Controls（手势音量、播放统计与智能自动播放）
 // @namespace    https://github.com/lyl7410/Holodex-HyperChat-Cleaner
-// @version      0.6.64
-// @description  修复直播时间差固定显示 60:00 的问题（过滤滚动 DVR 窗口并优先读取原生进度状态与徽标），改用更简洁的「-16.0s / -2:05」符号显示。
+// @version      0.6.65
+// @description  修复部分手机 YouTube 界面无法显示实时直播连接速度（放宽移动端静默采样判定、兼容更多播放器接口与面板可见性/格式）。
 // @match        https://holodex.net/*
 // @match        https://www.holodex.net/*
 // @match        https://www.youtube.com/embed/*
@@ -960,6 +960,8 @@
   function youtubeWatchBandwidth(pageDoc,getPlayer,allowSilent=touchZonesAllowed){
     const CLASS='hmtc-yt-native-bandwidth-silent';
     const STYLE_ID='hmtc-yt-bandwidth-style';
+    const PANEL_SEL='.html5-video-info-panel-content, .html5-video-info-panel,'+
+      ' .ytp-stats-for-nerds, [class*="video-info-panel"]';
     const monitor={player:null,forced:false,active:false,lastArm:0,
       lastSample:null};
     const playerInfoVisible=p=>{
@@ -967,6 +969,29 @@
         return typeof p?.isVideoInfoVisible==='function'?
           !!p.isVideoInfoVisible():null;
       }catch{return null;}
+    };
+    const queryPanels=p=>{
+      const seen=new Set(),out=[];
+      const add=list=>{
+        if(!list)return;
+        for(const el of list){
+          if(el&&!seen.has(el)){seen.add(el);out.push(el);}
+        }
+      };
+      add(p?.querySelectorAll?.(PANEL_SEL));
+      add(pageDoc.querySelectorAll?.(PANEL_SEL));
+      if(!out.length){
+        const single=pageDoc.querySelector?.(PANEL_SEL);
+        if(single)out.push(single);
+      }
+      return out;
+    };
+    const panelTrulyVisible=el=>{
+      if(!el?.getClientRects?.().length)return false;
+      const style=pageDoc.defaultView?.getComputedStyle?.(el);
+      if(style?.display==='none'||style?.visibility==='hidden')return false;
+      if(!monitor.forced&&style?.opacity==='0')return false;
+      return true;
     };
     const css=enabled=>{
       if(enabled&&!pageDoc.getElementById(STYLE_ID)){
@@ -1012,16 +1037,12 @@
       // In mobile YouTube, isVideoInfoVisible() may be absent even when
       // native showVideoInfo() works and the original stats DOM exists.
       const apiVisibility=playerInfoVisible(p);
-      const existing=pageDoc.querySelector(
-        '.html5-video-info-panel-content, .html5-video-info-panel, .ytp-stats-for-nerds');
+      const panelEls=queryPanels(p);
       // A pre-rendered panel can keep layout rects while hidden via
-      // visibility/display. Rects alone would wrongly report "visible", so
-      // showVideoInfo() never runs and Connection Speed stays "—" forever.
-      // Use the same computed-style evidence as the proven Holodex bridge.
-      const existingStyle=existing?
-        pageDoc.defaultView?.getComputedStyle?.(existing):null;
-      const trulyVisible=!!existing?.getClientRects?.().length&&
-        existingStyle?.display!=='none'&&existingStyle?.visibility!=='hidden';
+      // visibility/display/opacity. Rects alone would wrongly report "visible",
+      // so showVideoInfo() never runs and Connection Speed stays "—" forever.
+      // Check all candidate panels (not only the first stale node in DOM).
+      const trulyVisible=panelEls.some(panelTrulyVisible);
       // Real DOM evidence wins: a panel the user can actually see is read
       // passively and never hidden, whatever the visibility API claims.
       const visible=trulyVisible||apiVisibility===true;
@@ -1065,11 +1086,13 @@
       }
       return {started:visible||monitor.forced,hidden:monitor.forced};
     }
-    const asNumber=value=>{
-      if(typeof value==='number')return Number.isFinite(value)?value:null;
-      if(typeof value!=='string')return null;
-      const n=value.replace(/,/g,'').match(/-?\d+(?:\.\d+)?/);
-      return n?Number(n[0]):null;
+    const cleanNum=rawNum=>{
+      const s=String(rawNum||'').replace(/[\u00a0\u2009\u202f]/g,' ').trim();
+      if(/^\d{1,3}(?: \d{3})+(?:[.,]\d+)?$/.test(s))
+        return s.replace(/ /g,'').replace(/,/g,'.');
+      if(/^\d+,\d{1,2}$/.test(s))
+        return s.replace(',','.');
+      return s.replace(/[,\s]/g,'');
     };
     function parse(raw){
       // YouTube's own Stats for nerds can return a plain-text report, a
@@ -1079,50 +1102,63 @@
       if(typeof raw==='string'&&raw.trim().startsWith('{')){
         try{decoded=JSON.parse(raw);}catch{}
       }
-      const normalize=(value,implicitKbps)=>{
+      const normalize=(value,implicitScale=0)=>{
         if(typeof value==='number')
-          return implicitKbps&&Number.isFinite(value)&&value>0?value:null;
+          return implicitScale>0&&Number.isFinite(value)&&value>0?value*implicitScale:null;
         if(typeof value!=='string')return null;
-        const str=value.trim().replace(/,/g,'');
-        const match=str.match(/(\d+(?:\.\d+)?)\s*(Gbps|Gbit\/s|Mbps|Mbit\/s|Kbps|Kbit\/s|kb\/s|mb\/s)\b/i);
+        const str=value.replace(/[\u00a0\u2009\u202f]/g,' ').trim();
+        const match=str.match(/(\d+(?:[., ]\d{3})*(?:[.,]\d+)?|\d+(?:[.,]\d+)?)\s*(Gbps|Gbit\/s|Mbps|Mbit\/s|Kbps|Kbit\/s|kb\/s|mb\/s|bps)\b/i);
         if(match){
-          const n=Number(match[1]),unit=match[2].toLowerCase();
+          const n=Number(cleanNum(match[1])),unit=match[2].toLowerCase();
+          if(!Number.isFinite(n)||n<=0)return null;
+          if(unit==='bps')return n/1000;
           return n*(unit.startsWith('g')?1000000:unit.startsWith('m')?1000:1);
         }
-        if(implicitKbps&&/^\d+(?:\.\d+)?$/.test(str))return Number(str);
+        const cleaned=cleanNum(str);
+        if(implicitScale>0&&/^\d+(?:\.\d+)?$/.test(cleaned)){
+          const n=Number(cleaned);
+          return Number.isFinite(n)&&n>0?n*implicitScale:null;
+        }
         return null;
       };
+      const speedLabel='Connection\\s*Speed|连接速度|連線速度|接続速度|连接速率|連線速率|연결\\s*속도';
+      const altLabel=speedLabel+'|Bandwidth|带宽|帶寬|帯域幅';
       const textSpeed=value=>{
         if(typeof value!=='string')return null;
-        const match=value.match(
-          /(?:Connection\s*Speed|连接速度|連線速度|接続速度|连接速率)\s*[:：]?\s*([\d,.]+)\s*(Gbps|Gbit\/s|Mbps|Mbit\/s|Kbps|Kbit\/s|kb\/s|mb\/s)\b/i);
-        if(match)return normalize(match[1]+' '+match[2],false);
+        const normalized=value.replace(/[\u00a0\u2009\u202f]/g,' ');
+        const match=normalized.match(new RegExp(
+          '(?:'+altLabel+')\\s*[:：]?\\s*(\\d+(?:[., ]\\d{3})*(?:[.,]\\d+)?|\\d+(?:[.,]\\d+)?)\\s*(Gbps|Gbit\\/s|Mbps|Mbit\\/s|Kbps|Kbit\\/s|kb\\/s|mb\\/s|bps)\\b','i'));
+        if(match)return normalize(match[1]+' '+match[2],0);
         // Official native stats sometimes omit the unit suffix on a
         // connection-speed line; only this named diagnostic field is Kbps.
-        const unitless=value.match(
-          /(?:Connection\s*Speed|连接速度|連線速度|接続速度)\s*[:：]?\s*([\d,.]+)(?![.\d])/i);
-        return unitless?normalize(unitless[1],true):null;
+        const unitless=normalized.match(new RegExp(
+          '(?:'+speedLabel+')\\s*[:：]?\\s*(\\d+(?:[.,]\\d+)*)(?![.\\d])','i'));
+        return unitless?normalize(unitless[1],1):null;
       };
       let speed=textSpeed(typeof raw==='string'?raw:'');
       let source=speed!=null?'native-text':'';
       const queue=[decoded],seen=new Set();
       let checked=0;
-      while(queue.length&&checked<40&&speed==null){
+      while(queue.length&&checked<80&&speed==null){
         const obj=queue.shift();
         if(!obj||typeof obj!=='object'||seen.has(obj))continue;
         checked++;seen.add(obj);
         for(const [key,value] of Object.entries(obj).slice(0,90)){
           const plain=key.replace(/[^a-z]/gi,'').toLowerCase();
-          const named=/^(?:bandwidthkbps|connectionspeedkbps|connectionspeedinkbps|connectionspeed|bandwidth)$/.test(plain);
-          if(named){
-            const candidate=normalize(value,true);
+          const namedKbps=/^(?:bandwidthkbps|bandwidthinkbps|estimatedbandwidthkbps|connectionspeedkbps|connectionspeedinkbps|connectionratekbps|connspeedkbps|connectionspeed|bandwidth)$/.test(plain);
+          const namedBps=/^(?:bandwidthbps|connectionspeedbps)$/.test(plain);
+          if(namedKbps||namedBps){
+            const candidate=normalize(value,namedBps?0.001:1);
             if(candidate!=null&&candidate>0){speed=candidate;source=key;break;}
           }
-          if(typeof value==='string'&&
-             /(?:Connection\s*Speed|连接速度|連線速度|接続速度)/i.test(value)){
-            const candidate=textSpeed(value);
-            if(candidate!=null&&candidate>0){
-              speed=candidate;source='stats-text';break;
+          if(typeof value==='string'){
+            if(/(?:Connection\s*Speed|连接速度|連線速度|接続速度|连接速率|連線速率|연결\s*속도|Bandwidth|带宽|帶寬|帯域幅)/i.test(value)){
+              const candidate=textSpeed(value);
+              if(candidate!=null&&candidate>0){
+                speed=candidate;source='stats-text';break;
+              }
+            }else if(value.trim().startsWith('{')&&queue.length<70){
+              try{queue.push(JSON.parse(value));}catch{}
             }
           }
           if(value&&typeof value==='object'&&queue.length<70)
@@ -1141,7 +1177,8 @@
         ['getStatsForNerdsData',[]],
         ['getStatsForNerds',[]],
         ['getStatsForNerds',[0]],
-        ['getDebugText',[]]
+        ['getDebugText',[]],
+        ['getVideoStats',[]]
       ]){
         if(typeof p[method]!=='function')continue;
         try{
@@ -1155,14 +1192,8 @@
       // Mobile YouTube often has no isVideoInfoVisible() API. Use real
       // native diagnostic DOM while our monitoring session is active,
       // or while the user is visibly showing YouTube's own statistics.
-      const panelEls=[...(pageDoc.querySelectorAll?.(
-        '.html5-video-info-panel-content, .html5-video-info-panel,'+
-        ' .ytp-stats-for-nerds, [class*="video-info-panel"]')||[])];
-      const nativeVisible=panelEls.some(el=>{
-        const style=pageDoc.defaultView?.getComputedStyle?.(el);
-        return !!el.getClientRects?.().length &&
-          style?.display!=='none'&&style?.visibility!=='hidden';
-      });
+      const panelEls=queryPanels(p);
+      const nativeVisible=panelEls.some(panelTrulyVisible);
       if(monitor.active||playerInfoVisible(p)===true||nativeVisible){
         for(const panel of panelEls){
           const result=parse(panel.textContent||'');
@@ -1203,15 +1234,16 @@
     function diagnose(){
       const p=getPlayer();
       const methods=['getStatsForNerds','getStatsForNerdsData',
-        'getDebugText','showVideoInfo','isVideoInfoVisible']
+        'getDebugText','getVideoStats','showVideoInfo','isVideoInfoVisible']
         .filter(name=>typeof p?.[name]==='function');
-      const panels=[...(pageDoc.querySelectorAll?.(
-        '.html5-video-info-panel, .html5-video-info-panel-content,'+
-        ' .ytp-stats-for-nerds')||[])];
+      const panels=queryPanels(p);
       return {
         playerReady:!!p,
+        allowSilent:!!allowSilent(),
         methods,
         nativePanelFound:panels.length>0,
+        panelCount:panels.length,
+        trulyVisiblePanel:panels.some(panelTrulyVisible),
         visibility:playerInfoVisible(p),
         monitoring:monitor.active,
         ...read()
@@ -2361,7 +2393,7 @@
       if(watchHud)applyHudSize(watchHud);
     });
     watchTouchZonePolicy(()=>{
-      if(!touchZonesAllowed())bandwidth.stop();
+      if(!allowSilentBandwidth())bandwidth.stop();
       refresh();
     });
     GM_registerMenuCommand('YouTube：打开快捷控制面板',open);

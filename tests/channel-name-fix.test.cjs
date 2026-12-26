@@ -311,3 +311,82 @@ test('progress guard skips unsupported or destroyed Vue instances',()=>{
     const f=progressFixture();change(f.chat);assert.equal(f.guard(f.chat),false);assert.equal(f.forced(),0);
   }
 });
+
+test('imageUrl and parseWatch/parseChannel handle protocol-relative URLs and fallback owner renderers',()=>{
+  const ctx=vm.createContext({URL,Set,Map,Date});
+  vm.runInContext(
+    'const VIDEO=/^[\\w-]{11}$/,CHANNEL=/^UC[\\w-]{22}$/;'+
+    validators+
+    section('    function imageUrl(','    function fetchText('),
+    ctx
+  );
+  assert.equal(
+    ctx.imageUrl('//yt3.ggpht.com/abc=s88-c-k-c0x00ffffff-no-rj'),
+    'https://yt3.ggpht.com/abc=s88-c-k-c0x00ffffff-no-rj'
+  );
+  const watchHtml='{"videoDetails":{"videoId":"'+LIVE+'","title":"Stream","author":"Owner","channelId":"'+CHANNEL+'"}},'+
+    '"slimOwnerRenderer":{"thumbnail":{"thumbnails":[{"url":"//yt3.ggpht.com/owner=s88"}]}}';
+  const parsedWatch=ctx.parseWatch(watchHtml,LIVE);
+  assert.equal(parsedWatch.avatar,'https://yt3.ggpht.com/owner=s88');
+  assert.equal(parsedWatch.channelId,CHANNEL);
+  const channelHtml='<link rel="image_src" href="//yt3.googleusercontent.com/ch=s900">';
+  assert.equal(ctx.parseChannel(channelHtml).avatar,'https://yt3.googleusercontent.com/ch=s900');
+});
+
+test('fixMedia resolves nested v-list-item rows via DOM channelImg ID and unique title when vm.cells is unavailable',()=>{
+  const shown=[],fetched=[];
+  const CH2='UC9876543210987654321098';
+  const v1={id:LIVE,title:'【#ペルソナ3R】配信',channel:{id:CHANNEL,name:'Owner1'}};
+  const v2={id:VOD,title:'# XLI 【ペルソナ5X】',channel:{id:CH2,name:'Owner2'}};
+  const makeRow=(avatarAttr,title)=>{
+    const avatarWrap={
+      querySelectorAll:()=>[{getAttribute:k=>k==='src'?avatarAttr:''}]
+    };
+    const titleEl={textContent:title};
+    return {
+      classList:{contains:c=>c==='v-list-item'},
+      querySelector:s=>s==='.v-list-item__avatar'?avatarWrap:s==='.v-list-item__title'?titleEl:null,
+      querySelectorAll:()=>[],
+      getAttribute:()=>''
+    };
+  };
+  const r1=makeRow('/statics/channelImg/'+CHANNEL+'/50.png','');
+  const r2=makeRow('','# XLI 【ペルソナ5X】');
+  const list={
+    getClientRects:()=>[{}],
+    children:[],
+    querySelectorAll:s=>s==='.v-list-item'?[r1,r2]:[]
+  };
+  const store={state:{multiview:{layoutContent:{a:{type:'video',video:v1},b:{type:'video',video:v2}}}}};
+  const ctx=vm.createContext({
+    doc:{querySelectorAll:s=>s==='.media-controls-list'?[list]:[]},
+    videoCache:{},
+    avatarByChannel:{
+      [CHANNEL]:{url:'https://yt3.ggpht.com/a1'},
+      [CH2]:{url:'https://yt3.ggpht.com/a2'}
+    },
+    imageUrl:s=>s&&s.startsWith('https://yt3.ggpht.com/')?s:null,
+    findVue:()=>null,
+    showAvatar:(target,key,url)=>shown.push({key,url}),
+    readChannel:url=>{fetched.push(url);return Promise.resolve({});},
+    rememberAvatar(){},
+    schedule(){},
+    Date,Set,Map
+  });
+  vm.runInContext(
+    'const VIDEO=/^[\\w-]{11}$/,CHANNEL=/^UC[\\w-]{22}$/;'+
+    'const failures=new Map();'+
+    validators+
+    section('    function avatarFor(','    function saveVideo(')+
+    section('    function rowIdentity(','    function chatSwitchConclusion(')+
+    '\nthis.fixMedia=fixMedia;',
+    ctx
+  );
+  ctx.fixMedia(store);
+  assert.deepEqual(shown,[
+    {key:LIVE,url:'https://yt3.ggpht.com/a1'},
+    {key:VOD,url:'https://yt3.ggpht.com/a2'}
+  ]);
+  assert.equal(fetched.length,0);
+});
+

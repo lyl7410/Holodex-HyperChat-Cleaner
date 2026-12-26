@@ -1485,3 +1485,44 @@ test('YouTube auto-fullscreen ignores desktop, Shorts, portrait manual fullscree
   assert.equal(disabled.requests.length,0);
 });
 
+test('watch collector handles opacity:0 panels, multi-panel DOM, getVideoStats and alternate speed formats',()=>{
+  let shows=0,shownReal=false;
+  const hiddenPanel={getClientRects:()=>[{}],textContent:'',style:'opacity:0'};
+  const realPanel={getClientRects:()=>[{}],textContent:'',style:'opacity:1'};
+  const player={
+    showVideoInfo(){shows++;shownReal=true;realPanel.textContent='Connection Speed 12\u00a0345 Kbps';},
+    hideVideoInfo(){},
+    getVideoData:()=>({video_id:'vid2'})
+  };
+  const pageDoc={
+    getElementById:()=>({}),
+    querySelector:()=>hiddenPanel,
+    querySelectorAll:()=>[hiddenPanel,realPanel],
+    defaultView:{getComputedStyle:el=>el===hiddenPanel?
+      {display:'block',visibility:'visible',opacity:'0'}:
+      {display:shownReal?'block':'none',visibility:'visible',opacity:'1'}},
+    documentElement:{classList:{toggle(){}}}
+  };
+  const ctx=vm.createContext({pageDoc,player,touchZonesAllowed:()=>true,Set});
+  vm.runInContext(section('  function youtubeWatchBandwidth(',
+    '  // HTMLMediaElement.duration')+'\nvar collector=youtubeWatchBandwidth(pageDoc,()=>player);',ctx);
+  assert.equal(ctx.collector.start().hidden,true);
+  assert.equal(shows,1);
+  assert.equal(ctx.collector.read().bandwidthKbps,12345);
+
+  const statsPlayer={getVideoStats:()=>({bandwidth_in_kbps:'23,5 Mbps'})};
+  const ctx2=vm.createContext({pageDoc:{querySelectorAll:()=>[],querySelector:()=>null,getElementById:()=>null,documentElement:{classList:{toggle(){}}}},player:statsPlayer,touchZonesAllowed:()=>false,Set});
+  vm.runInContext(section('  function youtubeWatchBandwidth(',
+    '  // HTMLMediaElement.duration')+'\nvar collector=youtubeWatchBandwidth(pageDoc,()=>player);',ctx2);
+  assert.equal(ctx2.collector.read().bandwidthKbps,23500);
+  assert.equal(ctx2.collector.read().source,'getVideoStats');
+
+  const altPanel={getClientRects:()=>[{}],textContent:'Bandwidth: 8,5 Mbps'};
+  const ctx3=vm.createContext({pageDoc:{querySelectorAll:()=>[altPanel],querySelector:()=>altPanel,getElementById:()=>null,defaultView:{getComputedStyle:()=>({display:'block',visibility:'visible',opacity:'1'})},documentElement:{classList:{toggle(){}}}},player:{},touchZonesAllowed:()=>false,Set});
+  vm.runInContext(section('  function youtubeWatchBandwidth(',
+    '  // HTMLMediaElement.duration')+'\nvar collector=youtubeWatchBandwidth(pageDoc,()=>player);',ctx3);
+  assert.equal(ctx3.collector.read().bandwidthKbps,8500);
+  assert.ok(source.includes("location.hostname==='m.youtube.com'"));
+});
+
+

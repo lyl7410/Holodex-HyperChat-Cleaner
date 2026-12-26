@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Holodex Channel Name Fix
 // @namespace    https://github.com/lyl7410/Holodex-HyperChat-Cleaner
-// @version      2.6.6
-// @description  安全补全 Holodex 频道资料与头像，保留视频对象及聊天切换状态。
+// @version      2.6.7
+// @description  安全补全 Holodex 频道资料与头像（修复媒体控制面板未收录主播头像缺失问题），保留视频对象及聊天切换状态。
 // @match        https://holodex.net/*
 // @match        https://www.holodex.net/*
 // @run-at       document-idle
@@ -20,7 +20,7 @@
 (() => {
     'use strict';
 
-    const V = '2.6.6';
+    const V = '2.6.7';
     const VIDEO = /^[\w-]{11}$/;
     const CHANNEL = /^UC[\w-]{22}$/;
     const KEY = 'hcnf_video_metadata_v25';
@@ -49,7 +49,8 @@
     function imageUrl(raw) {
         if (!raw || typeof raw !== 'string') return null;
         try {
-            const u = new URL(raw.replace(/&amp;/g, '&'));
+            const normalized = raw.replace(/&amp;/g, '&').trim();
+            const u = new URL(normalized.startsWith('//') ? 'https:' + normalized : normalized);
             return u.protocol === 'https:' &&
                 ['yt3.googleusercontent.com','yt3.ggpht.com','yt3.google.com'].includes(u.hostname)
                 ? u.href : null;
@@ -111,14 +112,37 @@
             if (validName(owner)) out.name = owner.trim();
         }
         // Restrict image lookup to the video owner, not random chat/comment avatars.
-        const ownerAt = html.indexOf('"videoOwnerRenderer"');
-        if (ownerAt >= 0) {
-            const section = html.slice(ownerAt, ownerAt + 16000);
-            for (const m of section.matchAll(/"url"\s*:\s*"((?:\\.|[^"\\])*)"/g)) {
-                const avatar = imageUrl(readString(m[1]));
-                if (avatar) { out.avatar = avatar; break; }
+        const firstThumb = obj => {
+            const thumbs = obj?.thumbnail?.thumbnails || obj?.avatar?.thumbnails;
+            if (!Array.isArray(thumbs)) return null;
+            for (const item of thumbs) {
+                const avatar = imageUrl(item?.url);
+                if (avatar) return avatar;
+            }
+            return null;
+        };
+        const ownerObj = jsonObject(html, '"videoOwnerRenderer"') ||
+            jsonObject(html, '"slimOwnerRenderer"');
+        out.avatar = firstThumb(ownerObj);
+        if (!out.avatar) {
+            const metaObj = jsonObject(html, '"channelMetadataRenderer"');
+            if (!out.channelId && isChannel(metaObj?.externalId)) out.channelId = metaObj.externalId;
+            if (!out.channelId || metaObj?.externalId === out.channelId)
+                out.avatar = firstThumb(metaObj);
+        }
+        if (!out.avatar) {
+            for (const marker of ['"videoOwnerRenderer"', '"slimOwnerRenderer"']) {
+                const ownerAt = html.indexOf(marker);
+                if (ownerAt < 0) continue;
+                const section = html.slice(ownerAt, ownerAt + 32000);
+                for (const m of section.matchAll(/"url"\s*:\s*"((?:\\.|[^"\\])*)"/g)) {
+                    const avatar = imageUrl(readString(m[1]));
+                    if (avatar) { out.avatar = avatar; break; }
+                }
+                if (out.avatar) break;
             }
         }
+        if (!out.avatar) delete out.avatar;
         return out;
     }
     function parseChannel(html) {
@@ -130,6 +154,23 @@
             if (!/(?:name|property)=["'](?:og:image|twitter:image)["']/i.test(meta)) continue;
             const avatar = imageUrl(field(meta, /content=["']([^"']+)["']/i));
             if (avatar) { result.avatar = avatar; break; }
+        }
+        if (!result.avatar) {
+            for (const link of html.match(/<link\b[^>]*>/gi) || []) {
+                if (!/rel=["']image_src["']/i.test(link)) continue;
+                const avatar = imageUrl(field(link, /href=["']([^"']+)["']/i));
+                if (avatar) { result.avatar = avatar; break; }
+            }
+        }
+        if (!result.avatar) {
+            const metaObj = jsonObject(html, '"channelMetadataRenderer"');
+            const thumbs = metaObj?.avatar?.thumbnails;
+            if (Array.isArray(thumbs)) {
+                for (const item of thumbs) {
+                    const avatar = imageUrl(item?.url);
+                    if (avatar) { result.avatar = avatar; break; }
+                }
+            }
         }
         return result;
     }
@@ -188,6 +229,8 @@
         const task = fetchText(url).then(html => {
             if (!html) return {};
             const parsed = parseChannel(html);
+            const urlChannel = url.match(/\/channel\/(UC[\w-]{22})/)?.[1];
+            if (!isChannel(parsed.channelId) && isChannel(urlChannel)) parsed.channelId = urlChannel;
             if (parsed.avatar || parsed.channelId) saveChannel(url,parsed);
             return parsed;
         }).finally(()=>channelPending.delete(url));
@@ -380,11 +423,11 @@
     GM_addStyle(
         '.layout-preview .grabbable{position:relative!important}' +
         '.layout-preview .hcnf-avatar{position:absolute;top:50%;left:50%;' +
-        'transform:translate(-50%,-50%);width:40px;height:40px;z-index:2;' +
+        'transform:translate(-50%,-50%);width:40px;height:40px;z-index:4;' +
         'border-radius:50%;object-fit:cover;pointer-events:none}' +
         '.media-controls-list .v-list-item__avatar{position:relative}' +
         '.media-controls-list .hcnf-avatar{position:absolute;inset:0;width:100%;' +
-        'height:100%;z-index:2;border-radius:50%;object-fit:cover;pointer-events:none}' +
+        'height:100%;z-index:4;border-radius:50%;object-fit:cover;pointer-events:none}' +
         '.hcnf-avatar:not(.loaded){visibility:hidden}'
     );
     // Keep one decoded image in memory per unique URL (shared across videos of a channel).
@@ -406,7 +449,12 @@
         img.onload = async () => {
             if (asset.state !== 'loading') return;
             if (typeof img.decode === 'function') {
-                try { await img.decode(); } catch {}
+                try {
+                    await Promise.race([
+                        img.decode(),
+                        new Promise(resolve => setTimeout(resolve, 1500))
+                    ]);
+                } catch {}
             }
             if (img.naturalWidth > 0) {
                 asset.state = 'ready';
@@ -431,7 +479,7 @@
         return asset;
     }
     function showAvatar(target,id,url) {
-        if (!target || !isVideo(id)) return;
+        if (!target || (!isVideo(id) && !isChannel(id))) return;
         const avatar = imageUrl(url);
         const existing = [...target.querySelectorAll(':scope > img.hcnf-avatar')];
         // The row can be recycled for a DIFFERENT channel. Never leave its old avatar visible.
@@ -478,26 +526,103 @@
             });
         }
     }
-    function fixMedia() {
+    function rowIdentity(row) {
+        const avatarWrap = row.querySelector?.('.v-list-item__avatar');
+        let channelId = null, videoId = null;
+        if (avatarWrap) {
+            const cVue = findVue(avatarWrap, 'ChannelImg');
+            if (isChannel(cVue?.channel?.id)) channelId = cVue.channel.id;
+            if (!channelId && isChannel(cVue?.$props?.channel?.id)) channelId = cVue.$props.channel.id;
+            if (!channelId && isChannel(cVue?.channelId)) channelId = cVue.channelId;
+            if (!channelId) {
+                for (const el of [avatarWrap, ...(avatarWrap.querySelectorAll?.('a[href],img[src],[style]') || [])]) {
+                    const attr = (el.getAttribute?.('href') || '') + ' ' +
+                        (el.getAttribute?.('src') || '') + ' ' +
+                        (el.getAttribute?.('style') || '');
+                    const m = attr.match(/(?:\/channel\/|\/channelImg\/)(UC[\w-]{22})/);
+                    if (m && isChannel(m[1])) { channelId = m[1]; break; }
+                }
+            }
+        }
+        for (const el of [row, ...(row.querySelectorAll?.('a[href]') || [])]) {
+            const href = el.getAttribute?.('href') || '';
+            const m = href.match(/(?:\/watch\/|[?&]v=)([\w-]{11})/);
+            if (m && isVideo(m[1])) { videoId = m[1]; break; }
+        }
+        if (!channelId || !videoId) {
+            const rVue = row.__vue__;
+            for (let vm = rVue, depth = 0; vm && depth < 4; vm = vm.$parent, depth++) {
+                if (!videoId && isVideo(vm.video?.id)) videoId = vm.video.id;
+                if (!channelId && isChannel(vm.video?.channel?.id)) channelId = vm.video.channel.id;
+                if (!channelId && isChannel(vm.channel?.id)) channelId = vm.channel.id;
+            }
+        }
+        return { channelId, videoId };
+    }
+    function fixMedia(s) {
+        const contents = Object.values(s?.state?.multiview?.layoutContent || {})
+            .filter(cell => cell?.type === 'video' && isVideo(cell.video?.id))
+            .map(cell => cell.video);
         for (const list of doc.querySelectorAll('.media-controls-list')) {
             if (!list.getClientRects().length) continue;
-            const vm=findVue(list,'MediaControls');
-            const videos=(vm?.cells || vm?.$parent?.$refs?.videoCell || [])
-                .map(c=>c.video).filter(Boolean);
-            const rows=[...list.children]
-                .filter(row=>row.classList?.contains('v-list-item') &&
+            const vm = findVue(list, 'MediaControls');
+            const rawCells = vm?.cells || vm?.$parent?.$refs?.videoCell || [];
+            const videos = rawCells.map(c => c?.video).filter(v => isVideo(v?.id));
+            const rows = [...(list.querySelectorAll?.('.v-list-item') || list.children || [])]
+                .filter(row => row.classList?.contains('v-list-item') &&
                     row.querySelector('.v-list-item__avatar'));
-            // Do not guess at the row-to-video mapping.
-            if (!videos.length || videos.length!==rows.length) continue;
-            videos.forEach((video,i)=>{
-                if (!isVideo(video?.id)) return;
-                const data=videoCache[video.id];
-                showAvatar(rows[i].querySelector('.v-list-item__avatar'),
-                    video.id, avatarFor(video));
-                const text=rows[i].querySelector('.v-list-item__title');
-                if (text && validTitle(data?.title,video.id) &&
-                    [video.id,video.channel?.name].includes(text.textContent?.trim()))
-                    text.textContent=data.title;
+            if (!rows.length) continue;
+            const canUseIndex = videos.length > 0 && videos.length === rows.length;
+            rows.forEach((row, i) => {
+                const avatarWrap = row.querySelector('.v-list-item__avatar');
+                const titleEl = row.querySelector('.v-list-item__title');
+                const titleText = titleEl?.textContent?.trim() || '';
+                const identity = rowIdentity(row);
+                let video = (canUseIndex ? videos[i] : null) ||
+                    (identity.videoId ? contents.find(v => v.id === identity.videoId) : null) ||
+                    null;
+                if (!video && identity.channelId) {
+                    const byChannel = contents.filter(v =>
+                        v.channel?.id === identity.channelId ||
+                        videoCache[v.id]?.channelId === identity.channelId);
+                    if (byChannel.length === 1) video = byChannel[0];
+                }
+                if (!video && titleText && contents.length) {
+                    const byTitle = contents.filter(v => {
+                        const cached = videoCache[v.id];
+                        return v.title?.trim() === titleText ||
+                            cached?.title?.trim() === titleText ||
+                            v.id === titleText;
+                    });
+                    if (byTitle.length === 1) video = byTitle[0];
+                }
+                const videoId = video?.id || identity.videoId;
+                const channelId = (isChannel(video?.channel?.id) ? video.channel.id : null) ||
+                    (isChannel(identity.channelId) ? identity.channelId : null) ||
+                    (videoId && isChannel(videoCache[videoId]?.channelId) ? videoCache[videoId].channelId : null);
+                const avatarUrl = (video ? avatarFor(video) : null) ||
+                    (isChannel(channelId) ? imageUrl(avatarByChannel[channelId]?.url) : null);
+                const key = isVideo(videoId) ? videoId : (isChannel(channelId) ? channelId : null);
+                if (key && avatarUrl) {
+                    showAvatar(avatarWrap, key, avatarUrl);
+                } else if (isChannel(channelId) && !avatarUrl &&
+                    !(failures.has(channelId) && Date.now() - failures.get(channelId) < 600000)) {
+                    readChannel('https://www.youtube.com/channel/' + channelId).then(parsed => {
+                        if (parsed?.avatar) {
+                            rememberAvatar(channelId, parsed.avatar);
+                            failures.delete(channelId);
+                            schedule(40);
+                        } else {
+                            failures.set(channelId, Date.now());
+                        }
+                    });
+                }
+                if (video && isVideo(video.id)) {
+                    const data = videoCache[video.id];
+                    if (titleEl && validTitle(data?.title, video.id) &&
+                        [video.id, video.channel?.name].includes(titleText))
+                        titleEl.textContent = data.title;
+                }
             });
         }
     }
@@ -694,7 +819,7 @@
                 if (data) {writeStore(s,id,data);schedule(120);}
             });
         }
-        fixLayout(s);fixMedia();
+        fixLayout(s);fixMedia(s);
     }
     function schedule(ms=150) {
         if (debounce) return;
@@ -703,7 +828,8 @@
 
     GM_registerMenuCommand('📊 查看频道资料缓存',()=>{
         alert('Holodex Channel Name Fix '+V+'\n视频：'+Object.keys(videoCache).length+
-            '\n频道：'+Object.keys(channelCache).length);
+            '\n频道：'+Object.keys(channelCache).length+
+            '\n头像：'+Object.keys(avatarByChannel).length);
     });
     GM_registerMenuCommand('🔄 重新获取当前视频资料',()=>{
         const s=store();
@@ -732,19 +858,21 @@
     [400,1200,3000,6500].forEach(n=>setTimeout(()=>schedule(),n));
     const watcher=new MutationObserver(mutations=>{
         for (const mutation of mutations) {
-            // Vuetify often opens an already mounted dialog by toggling CLASS only.
+            // Vuetify often opens an already mounted dialog/menu by toggling CLASS only.
             // Detect that transition instead of waiting for the 4-second safety poll.
             if (mutation.type==='attributes') {
                 const node=mutation.target;
-                if (node.matches?.('.v-dialog__content,.v-dialog,.layout-preview,.media-controls-list') &&
-                    (node.classList.contains('v-dialog__content--active') || node.getClientRects().length)) {
+                if (node.matches?.('.v-dialog__content,.v-dialog,.v-menu__content,.menuable__content__active,.layout-preview,.media-controls-list') &&
+                    (node.classList.contains('v-dialog__content--active') ||
+                     node.classList.contains('menuable__content__active') ||
+                     node.getClientRects().length)) {
                     schedule(0);return;
                 }
                 continue;
             }
             for (const n of mutation.addedNodes) {
                 if (n.nodeType!==1) continue;
-                if (n.matches?.('.layout-preview,.media-controls-list,.mv-cell,.multiview,.v-dialog__content--active') ||
+                if (n.matches?.('.layout-preview,.media-controls-list,.mv-cell,.multiview,.v-dialog__content--active,.menuable__content__active') ||
                     n.querySelector?.('.layout-preview,.media-controls-list,.mv-cell,.multiview')) {
                     schedule(0);return;
                 }
